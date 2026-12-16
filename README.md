@@ -10,6 +10,11 @@
 
 الإصدار 2.1.1 · آيفون · iOS 18 فأحدث
 
+> [!WARNING]
+> **هذا المشروع قيد التطوير.** المزايا والواجهة قد تتغير، وبعض الخصائص لم تُختبر بعد على جميع المزوّدين والأجهزة. استخدمه على مسؤوليتك، وشارك ملاحظاتك لتحسينه.
+>
+> **This project is under active development.** Features and UI may change, and some functionality has not yet been tested across all providers and devices. Use at your own risk, and feedback is welcome.
+
 </div>
 
 ---
