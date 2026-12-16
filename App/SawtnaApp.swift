@@ -1,12 +1,1 @@
-import SwiftUI
-
-@main
-struct SawtnaApp: App {
-    var body: some Scene {
-        WindowGroup {
-            ContentView()
-                .environment(\.layoutDirection, .rightToLeft)
-                .preferredColorScheme(.dark)
-        }
-    }
-}
+// Removed in Moalliq 2.0.0. Excluded from the build; see MoalliqApp.swift.

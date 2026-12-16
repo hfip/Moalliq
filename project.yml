@@ -1,12 +1,12 @@
-name: Sawtna
+name: Moalliq
 options:
-  bundleIdPrefix: com.sawtna
+  bundleIdPrefix: com.moalliq
   deploymentTarget:
     iOS: "18.0"
   generateEmptyDirectories: true
 
 targets:
-  Sawtna:
+  Moalliq:
     type: application
     platform: iOS
     deploymentTarget: "18.0"
@@ -14,7 +14,7 @@ targets:
       # Explicit source list for Moalliq 2.0.0 (matches only).
       # Removed and intentionally excluded: App/DubbingEngine.swift,
       # App/PiperVoice.swift, App/SubtitleParser.swift, App/PlayerEngine.swift
-      - path: App/SawtnaApp.swift
+      - path: App/MoalliqApp.swift
       - path: App/ContentView.swift
       - path: App/MatchEngine.swift
       - path: App/Models.swift
@@ -35,9 +35,8 @@ targets:
         ITSAppUsesNonExemptEncryption: false
     settings:
       base:
-        # Bundle ID stays com.sawtna.app so 2.0.0 installs over the old app.
-        PRODUCT_BUNDLE_IDENTIFIER: com.sawtna.app
-        PRODUCT_NAME: Sawtna
+        PRODUCT_BUNDLE_IDENTIFIER: com.moalliq.app
+        PRODUCT_NAME: Moalliq
         MARKETING_VERSION: "2.0.0"
         CURRENT_PROJECT_VERSION: "3"
         SWIFT_VERSION: "5.0"
@@ -45,10 +44,10 @@ targets:
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         CODE_SIGN_STYLE: Manual
 schemes:
-  Sawtna:
+  Moalliq:
     build:
       targets:
-        Sawtna: all
+        Moalliq: all
     run:
       config: Debug
     archive:

@@ -22,8 +22,8 @@ rm -rf build
 mkdir -p build
 
 if ! xcodebuild \
-  -project Sawtna.xcodeproj \
-  -scheme Sawtna \
+  -project Moalliq.xcodeproj \
+  -scheme Moalliq \
   -configuration Release \
   -destination "generic/platform=iOS" \
   -derivedDataPath build/DerivedData \
@@ -35,17 +35,17 @@ if ! xcodebuild \
   exit 1
 fi
 
-APP_PATH="build/DerivedData/Build/Products/Release-iphoneos/Sawtna.app"
+APP_PATH="build/DerivedData/Build/Products/Release-iphoneos/Moalliq.app"
 if [ ! -d "$APP_PATH" ]; then
   echo "error: built app not found at $APP_PATH" >&2
   find build/DerivedData -name "*.app" -maxdepth 6 >&2 || true
   exit 1
 fi
 
-rm -rf build/Payload build/Sawtna.ipa
+rm -rf build/Payload build/Moalliq.ipa
 mkdir -p build/Payload
 cp -R "$APP_PATH" build/Payload/
-(cd build && zip -qry Sawtna.ipa Payload)
+(cd build && zip -qry Moalliq.ipa Payload)
 
-echo "Built build/Sawtna.ipa"
-ls -lh build/Sawtna.ipa
+echo "Built build/Moalliq.ipa"
+ls -lh build/Moalliq.ipa

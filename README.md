@@ -20,7 +20,6 @@
 
 «معلّق» مشغّل مباريات للآيفون يزامن قناة فيديو مباشرة (m3u8) مع صوت تعليق عربي منفصل. تشاهد صورة القناة، وتكتم صوتها الأصلي، وتسمع المعلّق العربي من رابط صوت مستقل، مع ضبط التأخير بالموجب والسالب حتى يتطابق التعليق مع الصورة.
 
-> كان اسم التطبيق سابقاً «صوتنا» (Sawtna)، وحُذف وضع الأفلام نهائياً في الإصدار 2.0.0 ليصبح التطبيق للمباريات فقط.
 
 **لا يحتوي التطبيق أي قنوات أو روابط مدمجة.** كل الروابط والقوائم يدخلها المستخدم بنفسه من مصادره الخاصة.
 
@@ -60,7 +59,7 @@
 bash scripts/build_ipa.sh
 ```
 
-ينتج ملف IPA غير موقّع في `build/Sawtna.ipa`، توقّعه بشهادتك الخاصة ثم تثبّته. معرّف الحزمة `com.sawtna.app` كما هو، حتى تُثبَّت النسخة 2.0.0 فوق النسخة القديمة. يتطلب iOS 18 فأحدث، ولا توجد أي مكتبات خارجية.
+ينتج ملف IPA غير موقّع في `build/Moalliq.ipa`، توقّعه بشهادتك الخاصة ثم تثبّته. معرّف الحزمة `com.moalliq.app`. يتطلب iOS 18 فأحدث، ولا توجد أي مكتبات خارجية.
 
 ---
 
@@ -70,7 +69,6 @@ bash scripts/build_ipa.sh
 
 Moalliq is an iPhone match player that syncs a live video channel (m3u8) with a separate Arabic commentary audio stream. You watch the channel's picture, mute its original sound, and hear the Arabic commentator from an independent audio link, adjusting the delay in either direction until commentary and picture line up.
 
-> The app was previously named Sawtna (صوتنا); the movies mode was removed entirely in version 2.0.0, making it a matches-only app.
 
 **The app contains no bundled channels or links.** Every link and playlist is entered by the user from their own sources.
 
@@ -110,4 +108,4 @@ There is no Xcode in the current development environment, so verification runs t
 bash scripts/build_ipa.sh
 ```
 
-This produces an unsigned IPA at `build/Sawtna.ipa`; sign it with your own certificate and install it. The bundle ID remains `com.sawtna.app` so 2.0.0 installs over the old app. Requires iOS 18 or later, with no external dependencies.
+This produces an unsigned IPA at `build/Moalliq.ipa`; sign it with your own certificate and install it. The bundle ID is `com.moalliq.app`. Requires iOS 18 or later, with no external dependencies.
