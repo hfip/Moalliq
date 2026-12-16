@@ -622,7 +622,7 @@ struct ContentView: View {
     private func matchRow(_ match: MatchEvent) -> some View {
         HStack(spacing: 10) {
             Image(systemName: match.isLive() ? "dot.radiowaves.left.and.right" : "sportscourt")
-                .foregroundStyle(match.isLive() ? .red : .secondary)
+                .foregroundStyle(match.isLive() ? Color.red : Color.secondary)
             VStack(alignment: .leading, spacing: 2) {
                 Text(match.title)
                     .font(.subheadline.bold())
@@ -631,7 +631,7 @@ struct ContentView: View {
                     .multilineTextAlignment(.leading)
                 Text("\(matchStatusText(match)) · \(match.entries.count) قناة ناقلة")
                     .font(.caption2)
-                    .foregroundStyle(match.isLive() ? .red : .secondary)
+                    .foregroundStyle(match.isLive() ? Color.red : Color.secondary)
                 if !match.languagesSummary.isEmpty {
                     Text("الأصوات: \(match.languagesSummary) (تخمين من أسماء القنوات)")
                         .font(.caption2)
@@ -659,7 +659,7 @@ struct ContentView: View {
                             .foregroundStyle(.white)
                         Text(matchStatusText(match))
                             .font(.subheadline)
-                            .foregroundStyle(match.isLive() ? .red : .secondary)
+                            .foregroundStyle(match.isLive() ? Color.red : Color.secondary)
                         Text("اختر قناة الصورة بزر «صورة» وقناة التعليق بزر «صوت». الرقم هو رقم القناة في اشتراكك، واللغة تخمين من اسم القناة وتصنيفها لا يقين.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
@@ -1224,7 +1224,7 @@ struct ContentView: View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 6) {
                 Image(systemName: engine.selectedVideoRef == nil ? "tv" : "checkmark.circle.fill")
-                    .foregroundStyle(engine.selectedVideoRef == nil ? .secondary : .green)
+                    .foregroundStyle(engine.selectedVideoRef == nil ? Color.secondary : Color.green)
                 Text("قناة الصورة: \(engine.selectedVideoRef?.channelName ?? (engine.videoName.isEmpty ? "لم تُختر بعد" : engine.videoName))")
                     .font(.subheadline)
                     .foregroundStyle(.white)
@@ -1232,7 +1232,7 @@ struct ContentView: View {
             }
             HStack(spacing: 6) {
                 Image(systemName: engine.selectedAudioRef == nil ? "speaker.wave.2" : "checkmark.circle.fill")
-                    .foregroundStyle(engine.selectedAudioRef == nil ? .secondary : .green)
+                    .foregroundStyle(engine.selectedAudioRef == nil ? Color.secondary : Color.green)
                 Text(engine.useInternalAudio
                      ? "قناة الصوت: مسار داخلي في قناة الفيديو (اتصال واحد)"
                      : "قناة الصوت: \(engine.selectedAudioRef?.channelName ?? (engine.audioName.isEmpty ? "لم تُختر بعد" : engine.audioName))")
@@ -1277,7 +1277,7 @@ struct ContentView: View {
                 engine.toggleFavorite(channel)
             } label: {
                 Image(systemName: engine.isFavorite(channel) ? "star.fill" : "star")
-                    .foregroundStyle(engine.isFavorite(channel) ? .yellow : .secondary)
+                    .foregroundStyle(engine.isFavorite(channel) ? Color.yellow : Color.secondary)
             }
 
             Button("صورة") {
