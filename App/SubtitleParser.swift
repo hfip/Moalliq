@@ -7,7 +7,8 @@ enum SubtitleParser {
             return utf8
         }
         // Older Arabic subtitle files are often Windows-1256.
-        return String(data: data, encoding: .windowsCP1256)
+        let cp1256 = String.Encoding(rawValue: CFStringConvertEncodingToNSStringEncoding(CFStringEncoding(CFStringEncodings.windowsArabic.rawValue)))
+        return String(data: data, encoding: cp1256)
     }
 
     static func parse(_ raw: String) -> [SubtitleCue] {

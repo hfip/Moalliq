@@ -429,8 +429,8 @@ struct ContentView: View {
         statusMessage = nil
     }
 
-    private func handleVideoImport(_ result: Result<[URL], Error>) {
-        guard case .success(let urls) = result, let source = urls.first else {
+    private func handleVideoImport(_ result: Result<URL, Error>) {
+        guard case .success(let source) = result else {
             if case .failure(let error) = result {
                 statusMessage = "تعذّر اختيار الفيديو: \(error.localizedDescription)"
             }
@@ -463,8 +463,8 @@ struct ContentView: View {
         }
     }
 
-    private func handleSubtitleImport(_ result: Result<[URL], Error>) {
-        guard case .success(let urls) = result, let source = urls.first else {
+    private func handleSubtitleImport(_ result: Result<URL, Error>) {
+        guard case .success(let source) = result else {
             if case .failure(let error) = result {
                 statusMessage = "تعذّر اختيار ملف الترجمة: \(error.localizedDescription)"
             }

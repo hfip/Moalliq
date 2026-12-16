@@ -46,7 +46,7 @@ Arabic voice-over dubbing for foreign movies and series, driven by their subtitl
 
 ### البناء والتثبيت
 
-المشروع XcodeGen بدون مكتبات خارجية، iOS 17.4+:
+المشروع XcodeGen بدون مكتبات خارجية، iOS 18.0+:
 
 ```bash
 brew install xcodegen
@@ -91,7 +91,7 @@ Version 1 is driven by an **SRT subtitle file** because its per-line timing is e
 
 ### Build and install
 
-XcodeGen project, no external dependencies, iOS 17.4+:
+XcodeGen project, no external dependencies, iOS 18.0+:
 
 ```bash
 brew install xcodegen
