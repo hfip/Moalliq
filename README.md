@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="Assets.xcassets/AppIcon.appiconset/icon-1024.png" width="140" alt="Moalliq icon">
+<img src="Assets/icon.svg" width="140" alt="Moalliq icon">
 
 # معلّق · Moalliq
 

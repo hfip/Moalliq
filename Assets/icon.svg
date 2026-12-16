@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" role="img" aria-label="Moalliq icon">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#FF8A3D"/>
+      <stop offset="0.52" stop-color="#F43F7F"/>
+      <stop offset="1" stop-color="#7C3AED"/>
+    </linearGradient>
+  </defs>
+  <rect width="1024" height="1024" rx="225" fill="url(#bg)"/>
+  <path d="M512 210c190 0 330 118 330 276 0 158-140 276-330 276-42 0-82-6-119-17L250 820l34-118c-63-52-102-129-102-216 0-158 140-276 330-276z" fill="#FFFFFF"/>
+  <g stroke-linecap="round" stroke-width="46">
+    <line x1="330" y1="430" x2="330" y2="542" stroke="#FF8A3D"/>
+    <line x1="430" y1="372" x2="430" y2="600" stroke="#F43F7F"/>
+    <line x1="530" y1="322" x2="530" y2="650" stroke="#7C3AED"/>
+    <line x1="630" y1="392" x2="630" y2="580" stroke="#2563EB"/>
+    <line x1="720" y1="452" x2="720" y2="520" stroke="#10B981"/>
+  </g>
+</svg>
