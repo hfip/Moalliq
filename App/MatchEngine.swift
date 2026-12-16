@@ -43,10 +43,16 @@ final class MatchEngine: ObservableObject {
 
     // مستويات الصوت (0...1)
     @Published var originalVolume: Double = 0 {
-        didSet { applyVolumes() }
+        didSet {
+            defaults.set(originalVolume, forKey: Keys.originalVolume)
+            applyVolumes()
+        }
     }
     @Published var commentaryVolume: Double = 1 {
-        didSet { applyVolumes() }
+        didSet {
+            defaults.set(commentaryVolume, forKey: Keys.commentaryVolume)
+            applyVolumes()
+        }
     }
 
     /// الإزاحة المطلوبة بالثواني: موجبة = الصوت متأخر عن الصورة،
@@ -98,7 +104,9 @@ final class MatchEngine: ObservableObject {
     @Published private(set) var matches: [MatchEvent] = []
     @Published private(set) var isLoadingMatches = false
     @Published var matchesMessage: String?
-    @Published var showAllProgrammes = false
+    @Published var showAllProgrammes = false {
+        didSet { defaults.set(showAllProgrammes, forKey: Keys.showAllProgrammes) }
+    }
     @Published private(set) var matchesSourceId: UUID?
     /// المباراة المفتوحة حالياً، لتبديل الصوت السريع أثناء المشاهدة.
     @Published private(set) var currentMatch: MatchEvent?
@@ -146,6 +154,9 @@ final class MatchEngine: ObservableObject {
         static let recentChannels = "moalliq.recentChannels"
         static let autoRecheck = "moalliq.autoRecheck"
         static let singleConnection = "moalliq.singleConnectionMode"
+        static let originalVolume = "moalliq.originalVolume"
+        static let commentaryVolume = "moalliq.commentaryVolume"
+        static let showAllProgrammes = "moalliq.showAllProgrammes"
     }
 
     // مفاتيح الحفظ التي تحتاجها امتدادات المحرك
@@ -189,6 +200,14 @@ final class MatchEngine: ObservableObject {
             ? true
             : defaults.bool(forKey: Keys.singleConnection)
         autoRecheckEnabled = defaults.bool(forKey: Keys.autoRecheck)
+        originalVolume = defaults.object(forKey: Keys.originalVolume) == nil
+            ? 0
+            : min(max(defaults.double(forKey: Keys.originalVolume), 0), 1)
+        commentaryVolume = defaults.object(forKey: Keys.commentaryVolume) == nil
+            ? 1
+            : min(max(defaults.double(forKey: Keys.commentaryVolume), 0), 1)
+        showAllProgrammes = defaults.bool(forKey: Keys.showAllProgrammes)
+        applyVolumes()
         if autoRecheckEnabled {
             startAutoRecheck()
         }
@@ -980,6 +999,26 @@ final class MatchEngine: ObservableObject {
             recentAudioLinks = []
             defaults.removeObject(forKey: Keys.recentAudio)
         }
+    }
+
+    /// مسح آخر روابط الفيديو والصوت معاً (من إعدادات البيانات).
+    func clearAllRecents() {
+        clearRecents(kind: .video)
+        clearRecents(kind: .audio)
+    }
+
+    /// مسح القنوات المفضلة والحديثة (من إعدادات البيانات).
+    func clearFavoritesAndRecents() {
+        setFavoriteChannels([])
+        setRecentChannels([])
+        defaults.removeObject(forKey: Keys.favorites)
+        defaults.removeObject(forKey: Keys.recentChannels)
+    }
+
+    /// حذف كل القنوات المدمجة المحفوظة (من إعدادات البيانات).
+    func deleteAllSetups() {
+        setups = []
+        defaults.removeObject(forKey: Keys.setups)
     }
 
     // MARK: - إعدادات المباريات المحفوظة

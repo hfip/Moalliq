@@ -1,0 +1,337 @@
+import SwiftUI
+import UIKit
+
+extension ContentView {
+    var sourcesCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            sectionTitle("مصادر القنوات")
+
+            if engine.sources.isEmpty {
+                Text("لا مصادر محفوظة بعد. أضف اشتراك IPTV أو قائمة M3U بالأسفل؛ يمكنك إضافة مصادر متعددة واختيار الصورة من مصدر والصوت من آخر.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            } else {
+                ForEach(engine.sources) { source in
+                    HStack(spacing: 8) {
+                        Button {
+                            selectedSourceId = source.id
+                            categoryFilter = nil
+                            if engine.channelsBySource[source.id] == nil {
+                                engine.loadChannels(for: source)
+                            }
+                        } label: {
+                            VStack(alignment: .leading, spacing: 2) {
+                                HStack(spacing: 6) {
+                                    Text(source.name)
+                                        .font(.subheadline.bold())
+                                        .foregroundStyle(.white)
+                                        .lineLimit(1)
+                                    if selectedSourceId == source.id {
+                                        Image(systemName: "checkmark.circle.fill")
+                                            .foregroundStyle(.green)
+                                    }
+                                }
+                                Text(sourceSubtitle(source))
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                                if let summary = engine.accountSummaryBySource[source.id] {
+                                    Text(summary)
+                                        .font(.caption2)
+                                        .foregroundStyle(.green)
+                                        .lineLimit(1)
+                                }
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        if engine.loadingSourceId == source.id {
+                            ProgressView()
+                        } else {
+                            Button {
+                                engine.loadChannels(for: source)
+                            } label: {
+                                Image(systemName: "arrow.clockwise")
+                            }
+                            .buttonStyle(.bordered)
+                        }
+                        Button(role: .destructive) {
+                            engine.deleteSource(source)
+                            if selectedSourceId == source.id { selectedSourceId = nil }
+                        } label: {
+                            Image(systemName: "trash")
+                        }
+                    }
+                }
+            }
+
+            Divider().overlay(Color.white.opacity(0.12))
+
+            Text("إضافة مصدر جديد")
+                .font(.subheadline.bold())
+                .foregroundStyle(.white)
+
+            Picker("نوع المصدر", selection: $newSourceKind) {
+                ForEach(SourceKind.allCases) { kind in
+                    Text(kind.title).tag(kind)
+                }
+            }
+            .pickerStyle(.segmented)
+
+            TextField("اسم المصدر (اختياري)، مثل: اشتراكي", text: $newSourceName)
+                .textFieldStyle(.roundedBorder)
+                .autocorrectionDisabled()
+
+            if newSourceKind == .xtream {
+                TextField("الخادم، مثل: http://example.com:8080", text: $newSourceHost)
+                    .textFieldStyle(.roundedBorder)
+                    .autocorrectionDisabled()
+                    .textInputAutocapitalization(.never)
+                    .environment(\.layoutDirection, .leftToRight)
+                TextField("اسم المستخدم", text: $newSourceUsername)
+                    .textFieldStyle(.roundedBorder)
+                    .autocorrectionDisabled()
+                    .textInputAutocapitalization(.never)
+                    .environment(\.layoutDirection, .leftToRight)
+                SecureField("كلمة المرور (تُحفظ في Keychain فقط)", text: $newSourcePassword)
+                    .textFieldStyle(.roundedBorder)
+                    .environment(\.layoutDirection, .leftToRight)
+            } else {
+                HStack {
+                    TextField("رابط قائمة M3U", text: $newSourcePlaylistURL)
+                        .textFieldStyle(.roundedBorder)
+                        .autocorrectionDisabled()
+                        .textInputAutocapitalization(.never)
+                        .environment(\.layoutDirection, .leftToRight)
+                    Button {
+                        if let text = UIPasteboard.general.string {
+                            newSourcePlaylistURL = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                        }
+                    } label: {
+                        Image(systemName: "doc.on.clipboard")
+                    }
+                    .buttonStyle(.bordered)
+                }
+            }
+
+            Button {
+                if engine.addSource(name: newSourceName, kind: newSourceKind,
+                                    host: newSourceHost, username: newSourceUsername,
+                                    password: newSourcePassword,
+                                    playlistURL: newSourcePlaylistURL) {
+                    selectedSourceId = engine.sources.last?.id
+                    newSourceName = ""
+                    newSourcePassword = ""
+                }
+            } label: {
+                Label("حفظ المصدر وتحميل قنواته", systemImage: "plus.circle")
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.borderedProminent)
+
+            if let message = engine.sourceMessage {
+                Text(message)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .cardStyle()
+    }
+
+    func sourceSubtitle(_ source: IPTVSource) -> String {
+        var parts = [source.kind.title]
+        if let count = engine.channelCount(for: source) {
+            parts.append("\(count) قناة")
+        } else {
+            parts.append("لم تُحمَّل قنواته بعد")
+        }
+        if let maxConnections = source.maxConnections {
+            parts.append("حد الاتصالات: \(maxConnections)")
+        }
+        return parts.joined(separator: " · ")
+    }
+
+    var footerNote: some View {
+        Text("كل المصادر والروابط منك؛ لا اشتراكات أو قنوات مدمجة في «معلّق».")
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .frame(maxWidth: .infinity, alignment: .center)
+    }
+
+    var howToCard: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            sectionTitle("طريقة الاستخدام")
+            Text("١ — أضف مصدر قنواتك: اشتراك IPTV (Xtream) أو قائمة M3U باسم، ويمكنك إضافة مصادر متعددة.")
+            Text("٢ — من قائمة القنوات اختر القناة الأجنبية بزر «صورة» وقناة التعليق العربي بزر «صوت»، ولو من مصدرين مختلفين.")
+            Text("٣ — إن كان حد اشتراكك اتصالاً واحداً: جرّب أولاً مسار الصوت العربي داخل قناة الفيديو من بطاقة «الاتصال والصوت الداخلي»، أو اختر الصوت من مصدر آخر؛ قناتان من الاشتراك نفسه قد تُحسبان اتصالين.")
+            Text("٤ — اضغط «تشغيل المباراة» ثم «مزامنة تلقائية» للصوت الخارجي؛ وإن سبق التعليق الصورة أو تأخر، اضبط يدوياً حتى يتطابقا. الصوت الداخلي لا يحتاج مزامنة.")
+            Text("٥ — احفظ اختيارك «قناة مدمجة» باسم اختياري مع تأخير بدء كل مصدر، لاستعادتها بضغطة قبل كل مباراة.")
+            Text("٦ — أو من «مباريات اليوم»: حمّل دليل اشتراكك، افتح المباراة، واختر قناة الصورة وقناة الصوت من القنوات الناقلة بأرقامها، وبدّل الصوت أثناء المشاهدة بزر «تبديل الصوت» دون قطع الصورة.")
+        }
+        .font(.footnote)
+        .foregroundStyle(.secondary)
+        .cardStyle()
+    }
+
+
+    // MARK: - إعدادات التشغيل
+
+    var playbackSettingsCard: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            sectionTitle("التشغيل")
+
+            Toggle(isOn: $engine.singleConnectionMode) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("وضع الاتصال الواحد")
+                        .foregroundStyle(.white)
+                    Text("منع فتح بث ثانٍ من مصدر حدّه 1 دون تأكيدك الصريح، حتى لا يُحسب عليك اتصالان.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+
+            Toggle(isOn: $engine.autoRecheckEnabled) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("إعادة فحص المزامنة التلقائية")
+                        .foregroundStyle(.white)
+                    Text("فحص انحراف المزامنة كل دقيقة وتصحيحه إن تجاوز ثانيتين.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+
+            Toggle(isOn: $engine.showAllProgrammes) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("إظهار كل برامج اليوم")
+                        .foregroundStyle(.white)
+                    Text("في تبويب المباريات: كل برامج الدليل، لا الأحداث الرياضية المرجحة فقط.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+
+            Divider().overlay(Color.white.opacity(0.12))
+
+            volumeSettingRow(title: "مستوى صوت القناة الافتراضي",
+                             value: $engine.originalVolume,
+                             note: "صوت القناة الأصلي؛ صفر يعني مكتوماً لتسمع التعليق العربي وحده.")
+            volumeSettingRow(title: "مستوى صوت التعليق الافتراضي",
+                             value: $engine.commentaryVolume,
+                             note: "مستوى صوت التعليق العربي والمسار الصوتي الداخلي.")
+            Text("تُحفظ هذه المستويات وتُطبَّق فوراً وعند كل تشغيل جديد.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+        .cardStyle()
+    }
+
+    func volumeSettingRow(title: String, value: Binding<Double>, note: String) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Text(title)
+                    .font(.subheadline)
+                    .foregroundStyle(.white)
+                Spacer()
+                Text("\(Int(value.wrappedValue * 100))٪")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+            Slider(value: value, in: 0...1)
+            Text(note)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    // MARK: - البيانات
+
+    var dataSettingsCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            sectionTitle("البيانات")
+            Text("كل بياناتك محلية على هذا الجهاز، وكلمات مرور الاشتراكات في Keychain فقط.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+
+            dataRow(title: "مسح آخر الروابط",
+                    detail: "\(engine.recentVideoLinks.count + engine.recentAudioLinks.count) رابطاً محفوظاً",
+                    systemImage: "link.badge.plus") {
+                confirmClearRecents = true
+            }
+            dataRow(title: "مسح المفضلة والمؤخراً",
+                    detail: "\(engine.favoriteChannels.count) مفضلة · \(engine.recentChannels.count) حديثة",
+                    systemImage: "star.slash") {
+                confirmClearFavorites = true
+            }
+            dataRow(title: "حذف القنوات المدمجة",
+                    detail: "\(engine.setups.count) قناة مدمجة محفوظة",
+                    systemImage: "rectangle.stack.badge.minus") {
+                confirmDeleteMerged = true
+            }
+        }
+        .cardStyle()
+    }
+
+    func dataRow(title: String, detail: String, systemImage: String,
+                 action: @escaping () -> Void) -> some View {
+        Button(role: .destructive, action: action) {
+            HStack(spacing: 10) {
+                Image(systemName: systemImage)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                        .foregroundStyle(.white)
+                    Text(detail)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                Image(systemName: "chevron.left")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            .padding(10)
+            .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 12))
+        }
+    }
+
+    // MARK: - حول التطبيق
+
+    var aboutCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            sectionTitle("حول التطبيق")
+
+            HStack(spacing: 12) {
+                Image(systemName: "sportscourt.fill")
+                    .font(.largeTitle)
+                    .foregroundStyle(MoalliqTheme.accentGradient)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("معلّق · Moalliq")
+                        .font(.headline)
+                        .foregroundStyle(.white)
+                    Text("الإصدار \(appVersion)")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                StatusBadge(title: "قيد التطوير", systemImage: "hammer.fill",
+                            color: MoalliqTheme.orange)
+            }
+
+            Text("مشغّل مباريات يزامن قناة فيديو مباشرة مع صوت تعليق عربي منفصل: اختر المباراة من دليل اشتراكك أو قناتيك يدوياً، وزامن الصوت تلقائياً أو يدوياً، مع حماية اشتراك الاتصال الواحد.")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+            Text("هذا المشروع قيد التطوير؛ المزايا والواجهة قد تتغير، وبعض الخصائص لم تُختبر بعد على جميع المزوّدين والأجهزة. لا اشتراكات أو قنوات مدمجة في التطبيق، وكل المصادر منك.")
+                .font(.footnote)
+                .foregroundStyle(.orange)
+        }
+        .cardStyle()
+    }
+
+    var appVersion: String {
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
+        let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String
+        switch (version, build) {
+        case let (version?, build?): return "\(version) (\(build))"
+        case let (version?, nil): return version
+        default: return "3.0.0"
+        }
+    }
+}
