@@ -161,7 +161,7 @@ extension ContentView {
                      ? "مكتوم"
                      : "\(Int(engine.originalVolume * 100))٪")
                     .font(.headline)
-                    .foregroundStyle(engine.isOriginalMuted ? .secondary : .white)
+                    .foregroundStyle(engine.isOriginalMuted ? Color.secondary : Color.white)
                     .frame(minWidth: 52)
             }
 
