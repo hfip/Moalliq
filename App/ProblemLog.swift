@@ -1,5 +1,5 @@
-import Darwin
 import Foundation
+import SwiftUI
 import UIKit
 
 /// حدث واحد في سجل المشاكل المحلي: وقت وفئة ورسالة منقّحة فقط.
@@ -9,6 +9,25 @@ struct ProblemLogEntry: Identifiable, Codable, Equatable {
     var date: Date
     var category: String
     var message: String
+
+    private enum CodingKeys: String, CodingKey {
+        case id, date, category, message
+    }
+
+    init(id: UUID, date: Date, category: String, message: String) {
+        self.id = id
+        self.date = date
+        self.category = category
+        self.message = message
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = (try? container.decodeIfPresent(UUID.self, forKey: .id)) ?? UUID()
+        date = (try? container.decodeIfPresent(Date.self, forKey: .date)) ?? Date()
+        category = String(((try? container.decodeIfPresent(String.self, forKey: .category)) ?? "حدث").prefix(80))
+        message = String(((try? container.decodeIfPresent(String.self, forKey: .message)) ?? "").prefix(500))
+    }
 
     var line: String {
         let formatter = DateFormatter()
@@ -30,6 +49,9 @@ final class ProblemLog: ObservableObject, @unchecked Sendable {
     private let maxEntries = 300
     private let lock = NSLock()
     private var saveWorkItem: DispatchWorkItem?
+    /// القراءة كسولة: لا ملف يُقرأ عند إقلاع التطبيق أو بناء الواجهة.
+    /// تُحمَّل عند أول تسجيل أو فتح قسم السجل أو نسخ، ومرة واحدة فقط.
+    private var didLoad = false
 
     private var fileURL: URL {
         let base = FileManager.default.urls(for: .applicationSupportDirectory,
@@ -39,15 +61,47 @@ final class ProblemLog: ObservableObject, @unchecked Sendable {
             .appendingPathComponent("problem-log.json")
     }
 
-    private init() {
-        if let data = try? Data(contentsOf: fileURL),
-           let decoded = try? JSONDecoder().decode([ProblemLogEntry].self, from: data) {
-            entries = Array(decoded.suffix(maxEntries))
+    private init() {}
+
+    /// تحميل كسول آمن من أي خيط، يُستدعى عند الحاجة فقط. ملف تالف
+    /// أو ضخم أو قديم يرجع بسجل فارغ ولا يمنع فتح التطبيق أبداً.
+    func ensureLoaded() {
+        lock.lock()
+        guard !didLoad else {
+            lock.unlock()
+            return
+        }
+        didLoad = true
+        lock.unlock()
+        let url = fileURL
+        let size = (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0
+        guard size > 0, size <= 1_000_000,
+              let data = try? Data(contentsOf: url),
+              let decoded = try? JSONDecoder().decode(
+                [LossyDecodable<ProblemLogEntry>].self, from: data) else {
+            return
+        }
+        var seen: Set<UUID> = []
+        let loaded = Array(decoded.compactMap { $0.value }.suffix(maxEntries)).map { entry in
+            var entry = entry
+            if seen.contains(entry.id) { entry.id = UUID() }
+            seen.insert(entry.id)
+            return entry
+        }
+        let merge = { [weak self] in
+            guard let self else { return }
+            self.entries = Array((loaded + self.entries).suffix(self.maxEntries))
+        }
+        if Thread.isMainThread {
+            merge()
+        } else {
+            DispatchQueue.main.sync(execute: merge)
         }
     }
 
     /// تسجيل حدث من أي خيط؛ التحديث والحفظ على الخيط الرئيسي مؤجلاً.
     func log(_ category: String, _ message: String) {
+        ensureLoaded()
         let entry = ProblemLogEntry(
             id: UUID(), date: Date(),
             category: Self.sanitize(category),
@@ -63,6 +117,7 @@ final class ProblemLog: ObservableObject, @unchecked Sendable {
     }
 
     func clear() {
+        ensureLoaded()
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
             self.entries = []
@@ -95,17 +150,14 @@ final class ProblemLog: ObservableObject, @unchecked Sendable {
     /// نص منظم جاهز للنسخ والإرسال: إصدار التطبيق ونظام iOS وطراز
     /// الجهاز دون أي معرفات شخصية، ثم الأحداث من الأقدم للأحدث.
     func copyText() -> String {
+        ensureLoaded()
         let version = Bundle.main.object(
             forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?"
         let build = Bundle.main.object(
             forInfoDictionaryKey: "CFBundleVersion") as? String ?? "?"
-        var systemInfo = utsname()
-        uname(&systemInfo)
-        let machine = withUnsafePointer(to: &systemInfo.machine) {
-            $0.withMemoryRebound(to: CChar.self, capacity: 1) {
-                String(cString: $0)
-            }
-        }
+        // طراز عام آمن دون مؤشرات C: لا حاجة لمعرّف عتاد دقيق،
+        // والمؤشر غير الآمن في 3.1.6 كان يُقيَّم عند بناء الإعدادات.
+        let machine = UIDevice.current.model
         var lines = [
             "سجل مشاكل معلّق Moalliq",
             "إصدار التطبيق: \(version) (\(build))",
@@ -138,7 +190,7 @@ final class ProblemLog: ObservableObject, @unchecked Sendable {
 
     /// تنقيح صارم لأي رسالة قبل حفظها في السجل.
     static func sanitize(_ raw: String) -> String {
-        var text = raw
+        var text = String(raw.prefix(2000))
         // روابط كاملة تصبح مضيفاً فقط.
         let urlPattern = #"(?i)\b(?:https?|file)://[^\s\"'<>]+"#
         if let regex = try? NSRegularExpression(pattern: urlPattern) {
@@ -172,4 +224,18 @@ final class ProblemLog: ObservableObject, @unchecked Sendable {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         return trimmed.isEmpty ? "حدث بلا تفاصيل" : String(trimmed.prefix(500))
     }
+}
+
+
+/// ورقة مشاركة تُبنى عند ضغط زر المشاركة فقط، لا عند بناء الإعدادات
+/// أو إقلاع التطبيق كما كان ShareLink يقيّم نص السجل مبكراً.
+struct ProblemLogShareView: UIViewControllerRepresentable {
+    var text: String
+
+    func makeUIViewController(context: Context) -> UIActivityViewController {
+        UIActivityViewController(activityItems: [text], applicationActivities: nil)
+    }
+
+    func updateUIViewController(_ controller: UIActivityViewController,
+                                context: Context) {}
 }

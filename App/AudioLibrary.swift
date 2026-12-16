@@ -21,6 +21,46 @@ struct AudioVoice: Identifiable, Codable, Equatable {
     /// تلميحاً لمشغّل iOS مع بث بلا امتداد في رابطه. لا يُعرض.
     var mimeType: String? = nil
 
+    private enum CodingKeys: String, CodingKey {
+        case id, number, name, group, language
+        case urlString, localRelativePath, mimeType
+    }
+
+    init(id: UUID, number: Int, name: String, group: String? = nil,
+         language: String? = nil, urlString: String? = nil,
+         localRelativePath: String? = nil, mimeType: String? = nil) {
+        self.id = id
+        self.number = number
+        self.name = name
+        self.group = group
+        self.language = language
+        self.urlString = urlString
+        self.localRelativePath = localRelativePath
+        self.mimeType = mimeType
+    }
+
+    /// توافق رجعي: مكتبة من 3.1.4/3.1.5 أو ملف تالف جزئياً لا يمنع
+    /// الإقلاع؛ الحقول الناقصة تأخذ قيماً آمنة والمسارات المشبوهة تُرفض.
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = (try? container.decodeIfPresent(UUID.self, forKey: .id)) ?? UUID()
+        let rawNumber = (try? container.decodeIfPresent(Int.self, forKey: .number)) ?? 1
+        number = min(max(rawNumber, 1), 100_000)
+        let rawName = (try? container.decodeIfPresent(String.self, forKey: .name)) ?? ""
+        name = rawName.isEmpty ? "صوت \(number)" : String(rawName.prefix(300))
+        group = try? container.decodeIfPresent(String.self, forKey: .group)
+        language = try? container.decodeIfPresent(String.self, forKey: .language)
+        urlString = try? container.decodeIfPresent(String.self, forKey: .urlString)
+        let rawPath = try? container.decodeIfPresent(String.self, forKey: .localRelativePath)
+        if let rawPath, !rawPath.isEmpty, !rawPath.hasPrefix("/"),
+           !rawPath.split(separator: "/").contains("..") {
+            localRelativePath = rawPath
+        } else {
+            localRelativePath = nil
+        }
+        mimeType = try? container.decodeIfPresent(String.self, forKey: .mimeType)
+    }
+
     var subtitle: String? {
         let parts = [group, language].compactMap { value -> String? in
             guard let value, !value.isEmpty else { return nil }
@@ -46,6 +86,11 @@ enum AudioLibraryOrigin: String, Codable {
     case link
     case pasted
 
+    init(from decoder: Decoder) throws {
+        let raw = try? decoder.singleValueContainer().decode(String.self)
+        self = AudioLibraryOrigin(rawValue: raw ?? "") ?? .file
+    }
+
     var title: String {
         switch self {
         case .file: return "ملف من الجهاز"
@@ -63,6 +108,46 @@ struct AudioFileLibrary: Identifiable, Codable, Equatable {
     var origin: AudioLibraryOrigin
     var importedAt: Date
     var voices: [AudioVoice]
+
+    private enum CodingKeys: String, CodingKey {
+        case id, name, origin, importedAt, voices
+    }
+
+    init(id: UUID, name: String, origin: AudioLibraryOrigin,
+         importedAt: Date, voices: [AudioVoice]) {
+        self.id = id
+        self.name = name
+        self.origin = origin
+        self.importedAt = importedAt
+        self.voices = voices
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = (try? container.decodeIfPresent(UUID.self, forKey: .id)) ?? UUID()
+        let rawName = (try? container.decodeIfPresent(String.self, forKey: .name)) ?? ""
+        name = rawName.isEmpty ? "مكتبة صوتيات" : String(rawName.prefix(300))
+        origin = (try? container.decodeIfPresent(AudioLibraryOrigin.self, forKey: .origin)) ?? .file
+        importedAt = (try? container.decodeIfPresent(Date.self, forKey: .importedAt)) ?? Date()
+        // فك عنصر بعنصر: صوت تالف واحد لا يضيّع المكتبة ولا يكرش.
+        let rawVoices = (try? container.decodeIfPresent(
+            [LossyDecodable<AudioVoice>].self, forKey: .voices)) ?? []
+        var seen: Set<UUID> = []
+        voices = Array(rawVoices.compactMap { $0.value }.prefix(5000)).map { voice in
+            var voice = voice
+            if seen.contains(voice.id) { voice.id = UUID() }
+            seen.insert(voice.id)
+            return voice
+        }
+    }
+}
+
+/// غلاف فك ترميز متسامح: العنصر التالف يصبح nil بدل إفشال المصفوفة كلها.
+struct LossyDecodable<Value: Decodable>: Decodable {
+    var value: Value?
+    init(from decoder: Decoder) throws {
+        value = try? Value(from: decoder)
+    }
 }
 
 /// توكن ملفات الصوتيات الخاص بكل مستخدم: يُحفظ في Keychain فقط،
@@ -95,6 +180,7 @@ enum AudioTokenStore {
         var item: CFTypeRef?
         guard SecItemCopyMatching(query as CFDictionary, &item) == errSecSuccess,
               let data = item as? Data,
+              data.count <= 4096,
               let token = String(data: data, encoding: .utf8),
               !token.isEmpty else {
             return nil
@@ -180,12 +266,22 @@ enum AudioLibraryStore {
     }
 
     static func load() -> [AudioFileLibrary] {
-        guard let data = try? Data(contentsOf: indexURL),
-              let decoded = try? JSONDecoder().decode([AudioFileLibrary].self,
-                                                        from: data) else {
+        // حد حجم وقراءة متسامحة عنصراً بعنصر: ملف قديم أو تالف أو
+        // ضخم لا يمنع فتح التطبيق أبداً، والأسوأ مكتبة فارغة.
+        let size = (try? indexURL.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0
+        guard size > 0, size <= 20_000_000,
+              let data = try? Data(contentsOf: indexURL),
+              let decoded = try? JSONDecoder().decode(
+                [LossyDecodable<AudioFileLibrary>].self, from: data) else {
             return []
         }
-        return decoded
+        var seen: Set<UUID> = []
+        return Array(decoded.compactMap { $0.value }.prefix(200)).map { library in
+            var library = library
+            if seen.contains(library.id) { library.id = UUID() }
+            seen.insert(library.id)
+            return library
+        }
     }
 
     static func save(_ libraries: [AudioFileLibrary]) {
@@ -255,7 +351,7 @@ enum AudioPlaylistParser {
             voices.append(AudioVoice(
                 id: UUID(),
                 number: number,
-                name: (cleanName?.isEmpty == false) ? cleanName! : "صوت \(number)",
+                name: (cleanName?.isEmpty == false) ? (cleanName ?? "صوت \(number)") : "صوت \(number)",
                 group: group,
                 language: language,
                 urlString: urlString,
@@ -655,7 +751,7 @@ enum AudioLibraryImporter {
                                                parameter: tokenParameter)
         var request = URLRequest(url: fetchURL)
         request.timeoutInterval = 20
-        request.setValue("Moalliq/3.1.6", forHTTPHeaderField: "User-Agent")
+        request.setValue("Moalliq/3.1.7", forHTTPHeaderField: "User-Agent")
         request.setValue("application/vnd.apple.mpegurl, audio/*, text/plain, */*",
                          forHTTPHeaderField: "Accept")
 

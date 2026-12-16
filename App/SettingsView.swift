@@ -318,60 +318,10 @@ extension ContentView {
         .cardStyle()
     }
 
-    /// سجل المشاكل: أحداث محلية منقّحة بلا كلمات مرور أو توكنات أو
-    /// روابط كاملة، ينسخها المستخدم ويرسلها عند أي خطأ.
+    /// بطاقة مستقلة كسولة: لا تُقرأ ملفات السجل ولا يُبنى نص
+    /// المشاركة عند إقلاع التطبيق أو بناء تبويب الإعدادات.
     var problemLogCard: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            sectionTitle("سجل المشاكل")
-            Text("سجل محلي منقّح لأحداث الاستيراد والتشغيل وتبديل الصوت والمزامنة، بلا كلمات مرور ولا توكنات ولا روابط كاملة؛ المضيف فقط عند الحاجة. إن واجهت خطأ انسخ السجل وأرسله كما هو.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-
-            HStack(spacing: 8) {
-                Button {
-                    UIPasteboard.general.string = ProblemLog.shared.copyText()
-                    problemLogCopied = true
-                    ProblemLog.shared.log("سجل المشاكل", "نسخ المستخدم السجل من الإعدادات")
-                } label: {
-                    Label(problemLogCopied ? "نُسخ السجل" : "نسخ السجل",
-                          systemImage: problemLogCopied ? "checkmark.circle.fill" : "doc.on.doc")
-                        .frame(maxWidth: .infinity)
-                }
-                .buttonStyle(.borderedProminent)
-
-                ShareLink(item: problemLog.copyText()) {
-                    Label("مشاركة السجل", systemImage: "square.and.arrow.up")
-                        .frame(maxWidth: .infinity)
-                }
-                .buttonStyle(.bordered)
-
-                Button(role: .destructive) {
-                    confirmClearProblemLog = true
-                } label: {
-                    Label("مسح", systemImage: "trash")
-                }
-                .buttonStyle(.bordered)
-                .disabled(problemLog.entries.isEmpty)
-            }
-
-            if problemLog.entries.isEmpty {
-                Text("لا أحداث مسجلة بعد. ستظهر هنا أحداث الاستيراد والتشغيل والأخطاء.")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-            } else {
-                Text("آخر \(min(problemLog.entries.count, 50)) حدثاً من \(problemLog.entries.count):")
-                    .font(.caption.bold())
-                    .foregroundStyle(.white)
-                ForEach(Array(problemLog.entries.suffix(50).reversed())) { entry in
-                    Text(entry.line)
-                        .font(.caption2.monospaced())
-                        .foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .textSelection(.enabled)
-                }
-            }
-        }
-        .cardStyle()
+        ProblemLogCardView()
     }
 
     /// مربع توكن الصوتيات: كل مستخدم يضع توكنه الخاص، يُحفظ في
@@ -536,7 +486,7 @@ extension ContentView {
                     .font(.subheadline)
                     .foregroundStyle(.white)
                 Spacer()
-                Text("\(Int(value.wrappedValue * 100))٪")
+                Text("\(safeRoundedInt(value.wrappedValue * 100, limit: 100))٪")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }
@@ -636,7 +586,93 @@ extension ContentView {
         switch (version, build) {
         case let (version?, build?): return "\(version) (\(build))"
         case let (version?, nil): return version
-        default: return "3.1.6"
+        default: return "3.1.7"
         }
     }
 }
+
+/// بطاقة سجل المشاكل المستقلة: مراقبة السجل وقراءته عند ظهور
+/// البطاقة فقط، ونص المشاركة عند الضغط فقط. لا شيء منها في إقلاع
+/// التطبيق، فلا يمنع سجل تالف أو مشاركة مبكرة فتح «معلّق».
+struct ProblemLogCardView: View {
+    @ObservedObject var problemLog = ProblemLog.shared
+    @State var problemLogCopied = false
+    @State var confirmClear = false
+    @State var shareItem: ProblemLogShareItem?
+
+/// سجل المشاكل: أحداث محلية منقّحة بلا كلمات مرور أو توكنات أو
+/// روابط كاملة، ينسخها المستخدم ويرسلها عند أي خطأ.
+var body: some View {
+    VStack(alignment: .leading, spacing: 12) {
+        Text("سجل المشاكل").font(.headline).foregroundStyle(.white)
+        Text("سجل محلي منقّح لأحداث الاستيراد والتشغيل وتبديل الصوت والمزامنة، بلا كلمات مرور ولا توكنات ولا روابط كاملة؛ المضيف فقط عند الحاجة. إن واجهت خطأ انسخ السجل وأرسله كما هو.")
+            .font(.caption)
+            .foregroundStyle(.secondary)
+
+        HStack(spacing: 8) {
+            Button {
+                UIPasteboard.general.string = ProblemLog.shared.copyText()
+                problemLogCopied = true
+                ProblemLog.shared.log("سجل المشاكل", "نسخ المستخدم السجل من الإعدادات")
+            } label: {
+                Label(problemLogCopied ? "نُسخ السجل" : "نسخ السجل",
+                      systemImage: problemLogCopied ? "checkmark.circle.fill" : "doc.on.doc")
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.borderedProminent)
+
+            Button { shareItem = ProblemLogShareItem(text: ProblemLog.shared.copyText()) } label: {
+                Label("مشاركة السجل", systemImage: "square.and.arrow.up")
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.bordered)
+
+            Button(role: .destructive) {
+                confirmClear = true
+            } label: {
+                Label("مسح", systemImage: "trash")
+            }
+            .buttonStyle(.bordered)
+            .disabled(problemLog.entries.isEmpty)
+        }
+
+        if problemLog.entries.isEmpty {
+            Text("لا أحداث مسجلة بعد. ستظهر هنا أحداث الاستيراد والتشغيل والأخطاء.")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+        } else {
+            Text("آخر \(min(problemLog.entries.count, 50)) حدثاً من \(problemLog.entries.count):")
+                .font(.caption.bold())
+                .foregroundStyle(.white)
+            ForEach(Array(problemLog.entries.suffix(50).reversed())) { entry in
+                Text(entry.line)
+                    .font(.caption2.monospaced())
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .textSelection(.enabled)
+            }
+        }
+    }
+    .cardStyle()
+    .onAppear { ProblemLog.shared.ensureLoaded() }
+    .sheet(item: $shareItem) { item in
+        ProblemLogShareView(text: item.text)
+    }
+    .confirmationDialog("مسح سجل المشاكل؟", isPresented: $confirmClear,
+                        titleVisibility: .visible) {
+        Button("مسح السجل", role: .destructive) {
+            ProblemLog.shared.clear()
+            problemLogCopied = false
+        }
+        Button("إلغاء", role: .cancel) {}
+    } message: {
+        Text("سيُحذف سجل الأحداث المحلي المنقّح من هذا الجهاز.")
+    }
+}
+}
+
+struct ProblemLogShareItem: Identifiable {
+    let id = UUID()
+    var text: String
+}
+

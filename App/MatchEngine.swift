@@ -240,44 +240,70 @@ final class MatchEngine: ObservableObject {
     var currentAudioURL: URL? { audioURL }
 
     init() {
+        // إقلاع آمن: لا قراءة ملفات ولا Keychain ولا تفعيل جلسة صوت
+        // قبل أول واجهة. البيانات المحفوظة تُقرأ بفك متسامح ومحدود،
+        // ومكتبات الصوتيات والتوكن بعد ظهور الواجهة مباشرة.
         videoPlayer.automaticallyWaitsToMinimizeStalling = true
         audioPlayer.automaticallyWaitsToMinimizeStalling = true
         videoPlayer.volume = 0
         audioPlayer.volume = 1
+        try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
+        loadSavedState()
+        applyVolumes()
+        observeAudioSessionAndLifecycle()
+        if autoRecheckEnabled {
+            startAutoRecheck()
+        }
+        Task { @MainActor [weak self] in
+            // بعد أول إطار: قراءة ملف المكتبات وKeychain لا تعيق الفتح،
+            // وأي مكتبة أُضيفت في اللحظة الأولى تُدمج ولا تُستبدل.
+            guard let self else { return }
+            let loaded = AudioLibraryStore.load()
+            let existingIds = Set(self.audioLibraries.map { $0.id })
+            self.audioLibraries += loaded.filter { !existingIds.contains($0.id) }
+            self.hasAudioToken = AudioTokenStore.load() != nil
+        }
+    }
 
-        let session = AVAudioSession.sharedInstance()
-        try? session.setCategory(.playback, mode: .moviePlayback)
-        try? session.setActive(true)
-
-        recentVideoLinks = defaults.stringArray(forKey: Keys.recentVideo) ?? []
-        recentAudioLinks = defaults.stringArray(forKey: Keys.recentAudio) ?? []
-        if let data = defaults.data(forKey: Keys.setups),
-           let decoded = try? JSONDecoder().decode([MatchSetup].self, from: data) {
-            setups = decoded
+    /// قراءة كل البيانات المحفوظة بتوافق رجعي: عنصر تالف يُتخطى،
+    /// والقيم غير المنتهية أو الضخمة تُقصّ، والأسوأ قيم افتراضية.
+    private func loadSavedState() {
+        recentVideoLinks = Array((defaults.stringArray(forKey: Keys.recentVideo) ?? [])
+            .filter { !$0.isEmpty }.prefix(10))
+        recentAudioLinks = Array((defaults.stringArray(forKey: Keys.recentAudio) ?? [])
+            .filter { !$0.isEmpty }.prefix(10))
+        setups = Self.decodeSaved([MatchSetup].self, key: Keys.setups,
+                                  defaults: defaults, limit: 200)
+        sources = Self.decodeSaved([IPTVSource].self, key: Keys.sources,
+                                   defaults: defaults, limit: 100)
+        favoriteChannels = Self.decodeSaved([SavedChannel].self, key: Keys.favorites,
+                                            defaults: defaults, limit: 2000)
+            .filter { !$0.channelKey.isEmpty }
+        favoriteChannelIds = Set(favoriteChannels.map { $0.id })
+        recentChannels = Self.decodeSaved([SavedChannel].self, key: Keys.recentChannels,
+                                          defaults: defaults, limit: 100)
+            .filter { !$0.channelKey.isEmpty }
+        // معرّفات مكررة من بيانات قديمة تربك قوائم SwiftUI؛ جدّدها.
+        var seenSourceIds: Set<UUID> = []
+        sources = sources.map { source in
+            var source = source
+            if seenSourceIds.contains(source.id) { source.id = UUID() }
+            seenSourceIds.insert(source.id)
+            return source
         }
-        if let data = defaults.data(forKey: Keys.sources),
-           let decoded = try? JSONDecoder().decode([IPTVSource].self, from: data) {
-            sources = decoded
-        }
-        if let data = defaults.data(forKey: Keys.favorites),
-           let decoded = try? JSONDecoder().decode([SavedChannel].self, from: data) {
-            favoriteChannels = decoded
-            favoriteChannelIds = Set(decoded.map { $0.id })
-        }
-        if let data = defaults.data(forKey: Keys.recentChannels),
-           let decoded = try? JSONDecoder().decode([SavedChannel].self, from: data) {
-            recentChannels = decoded
+        var seenSetupIds: Set<UUID> = []
+        setups = setups.map { setup in
+            var setup = setup
+            if seenSetupIds.contains(setup.id) { setup.id = UUID() }
+            seenSetupIds.insert(setup.id)
+            return setup
         }
         singleConnectionMode = defaults.object(forKey: Keys.singleConnection) == nil
             ? true
             : defaults.bool(forKey: Keys.singleConnection)
         autoRecheckEnabled = defaults.bool(forKey: Keys.autoRecheck)
-        originalVolume = defaults.object(forKey: Keys.originalVolume) == nil
-            ? 0
-            : min(max(defaults.double(forKey: Keys.originalVolume), 0), 1)
-        commentaryVolume = defaults.object(forKey: Keys.commentaryVolume) == nil
-            ? 1
-            : min(max(defaults.double(forKey: Keys.commentaryVolume), 0), 1)
+        originalVolume = Self.savedVolume(defaults, key: Keys.originalVolume, fallback: 0)
+        commentaryVolume = Self.savedVolume(defaults, key: Keys.commentaryVolume, fallback: 1)
         showAllProgrammes = defaults.bool(forKey: Keys.showAllProgrammes)
         isOriginalMuted = defaults.object(forKey: Keys.originalMuted) == nil
             ? originalVolume == 0
@@ -287,18 +313,31 @@ final class MatchEngine: ObservableObject {
             .flatMap(UUID.init(uuidString:))
         defaultAudioSourceId = defaults.string(forKey: Keys.defaultAudioSource)
             .flatMap(UUID.init(uuidString:))
-        audioLibraries = AudioLibraryStore.load()
-        hasAudioToken = AudioTokenStore.load() != nil
         if let savedParameter = defaults.string(
             forKey: "moalliq.audioTokenParameterName"),
-           !savedParameter.isEmpty {
+           !savedParameter.isEmpty, savedParameter.count <= 64 {
             audioTokenParameterName = savedParameter
         }
-        applyVolumes()
-        observeAudioSessionAndLifecycle()
-        if autoRecheckEnabled {
-            startAutoRecheck()
+    }
+
+    private static func decodeSaved<Value: Decodable>(
+        _ type: [Value].Type, key: String,
+        defaults: UserDefaults, limit: Int
+    ) -> [Value] {
+        guard let data = defaults.data(forKey: key),
+              data.count <= 5_000_000,
+              let decoded = try? JSONDecoder().decode(
+                [LossyDecodable<Value>].self, from: data) else {
+            return []
         }
+        return Array(decoded.compactMap { $0.value }.prefix(limit))
+    }
+
+    private static func savedVolume(_ defaults: UserDefaults,
+                                    key: String, fallback: Double) -> Double {
+        guard defaults.object(forKey: key) != nil else { return fallback }
+        let value = defaults.double(forKey: key)
+        return value.isFinite ? min(max(value, 0), 1) : fallback
     }
 
     // مساعدات حالة للامتدادات (المصادر والمزامنة التلقائية)
@@ -399,7 +438,7 @@ final class MatchEngine: ObservableObject {
     /// بعد تبديل الصوت أثناء المشاهدة: إعادة تطبيق الإزاحة على الصوت الجديد
     /// دون إيقاف الصورة. الصوت الجديد يبدأ من الحافة الحية، فيُنتظر الفرق.
     func reapplyOffsetAfterAudioSwitch() {
-        ProblemLog.shared.log("مزامنة", "إعادة مزامنة بعد تبديل الصوت، إزاحة مستهدفة \(Int(targetOffset)) ثانية")
+        ProblemLog.shared.log("مزامنة", "إعادة مزامنة بعد تبديل الصوت، إزاحة مستهدفة \(safeRoundedInt(targetOffset, limit: 120)) ثانية")
         guard isPlaying, hasVideo, hasAudio, !useInternalAudio else { return }
         settlePartialWait()
         cancelWait()
@@ -817,7 +856,7 @@ final class MatchEngine: ObservableObject {
     /// User-Agent. لا تُحفظ أي بيانات اعتماد خارج الرابط نفسه وقت التشغيل.
     private func makeItem(url: URL, mimeType: String? = nil) -> AVPlayerItem {
         var options: [String: Any] = [
-            "AVURLAssetHTTPHeaderFieldsKey": ["User-Agent": "Moalliq/3.1.6"],
+            "AVURLAssetHTTPHeaderFieldsKey": ["User-Agent": "Moalliq/3.1.7"],
             AVURLAssetPreferPreciseDurationAndTimingKey: false
         ]
         // بث صوت بلا امتداد: تلميح نوع المحتوى المعلن عند الاستيراد
@@ -1384,7 +1423,7 @@ final class MatchEngine: ObservableObject {
         offsetSource = source
         let clamped = min(max(seconds.rounded(), -120), 120)
         ProblemLog.shared.log("مزامنة",
-                              "تعيين إزاحة \(Int(clamped)) ثانية (\(source == .automatic ? "تلقائية" : "يدوية"))")
+                              "تعيين إزاحة \(safeRoundedInt(clamped, limit: 120)) ثانية (\(source == .automatic ? "تلقائية" : "يدوية"))")
         // إن كان هناك انتظار جارٍ، احسب ما تحقق منه حتى الآن قبل إلغائه.
         settlePartialWait()
         cancelWait()

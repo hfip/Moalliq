@@ -367,7 +367,7 @@ extension MatchEngine {
                           tooLargeMessage: String) async throws -> Data {
         var request = URLRequest(url: url)
         request.timeoutInterval = timeout
-        request.setValue("Moalliq/3.1.6", forHTTPHeaderField: "User-Agent")
+        request.setValue("Moalliq/3.1.7", forHTTPHeaderField: "User-Agent")
         let (data, response) = try await URLSession.shared.data(for: request)
         if let http = response as? HTTPURLResponse {
             if http.statusCode == 401 || http.statusCode == 403 {
@@ -533,8 +533,8 @@ extension MatchEngine {
             let clamped = min(max(desired.rounded(), -120), 120)
             setTargetOffsetValue(clamped)
             setOffsetSource(.automatic)
-            ProblemLog.shared.log("مزامنة", "مزامنة تلقائية نجحت، إزاحة \(Int(clamped)) ثانية")
-            autoSyncMessage = "تمت المزامنة التلقائية: إزاحة \(Int(clamped)) ثانية بناء على توقيت البثين. اضبط يدوياً إن لزم."
+            ProblemLog.shared.log("مزامنة", "مزامنة تلقائية نجحت، إزاحة \(safeRoundedInt(clamped, limit: 120)) ثانية")
+            autoSyncMessage = "تمت المزامنة التلقائية: إزاحة \(safeRoundedInt(clamped, limit: 120)) ثانية بناء على توقيت البثين. اضبط يدوياً إن لزم."
             resyncApplyingDelays()
         }
     }

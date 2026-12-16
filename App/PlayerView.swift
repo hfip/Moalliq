@@ -154,7 +154,7 @@ extension ContentView {
             if let remaining = engine.waitRemaining {
                 HStack(spacing: 8) {
                     ProgressView()
-                    Text("\(engine.waitDescription ?? "جارٍ ضبط المزامنة…") \(Int(remaining.rounded(.up))) ثانية")
+                    Text("\(engine.waitDescription ?? "جارٍ ضبط المزامنة…") \(safeRoundedInt(remaining.rounded(.up), limit: 3600)) ثانية")
                         .font(.footnote)
                         .foregroundStyle(.orange)
                 }
@@ -190,7 +190,7 @@ extension ContentView {
 
                 Text(engine.isOriginalMuted
                      ? "مكتوم"
-                     : "\(Int(engine.originalVolume * 100))٪")
+                     : "\(safeRoundedInt(engine.originalVolume * 100, limit: 100))٪")
                     .font(.headline)
                     .foregroundStyle(engine.isOriginalMuted ? Color.secondary : Color.white)
                     .frame(minWidth: 52)
@@ -375,7 +375,7 @@ extension ContentView {
                     .font(.subheadline)
                     .foregroundStyle(.white)
                 Spacer()
-                Text("\(Int((kind == .video ? engine.originalVolume : engine.commentaryVolume) * 100))٪")
+                Text("\(safeRoundedInt((kind == .video ? engine.originalVolume : engine.commentaryVolume) * 100, limit: 100))٪")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }
@@ -445,7 +445,7 @@ extension ContentView {
             Text(offsetDescription(engine.targetOffset))
                 .font(.headline)
                 .foregroundStyle(.white)
-            Text("الإزاحة الحالية: \(Int(engine.targetOffset)) ثانية (من ‎-120‎ إلى ‎+120‎) — مصدرها: \(engine.offsetSource.title)")
+            Text("الإزاحة الحالية: \(safeRoundedInt(engine.targetOffset, limit: 120)) ثانية (من ‎-120‎ إلى ‎+120‎) — مصدرها: \(engine.offsetSource.title)")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
 

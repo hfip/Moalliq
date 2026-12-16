@@ -96,7 +96,7 @@ extension ContentView {
                                        ? "مسار داخلي في قناة الفيديو (اتصال واحد)"
                                        : "\(engine.selectedAudioRef?.channelName ?? (engine.audioName.isEmpty ? "لم تُختر" : engine.audioName)) — من \(engine.selectionSourceName(kind: .audio))")
                     LabeledContent("إزاحة المزامنة",
-                                   value: "\(Int(engine.targetOffset)) ثانية (\(engine.offsetSource.title))")
+                                   value: "\(safeRoundedInt(engine.targetOffset, limit: 120)) ثانية (\(engine.offsetSource.title))")
                 }
                 Section("تأخير بدء كل مصدر") {
                     delayRow(title: "تأخير الصورة", value: $mergedVideoDelayMs)

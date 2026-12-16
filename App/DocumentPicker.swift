@@ -81,21 +81,21 @@ struct AudioDocumentPicker: UIViewControllerRepresentable {
             let window = scenes.flatMap { $0.windows }.first(where: { $0.isKeyWindow })
                 ?? scenes.flatMap { $0.windows }.first
             var top = window?.rootViewController ?? fallback
-            while let presented = top.presentedViewController {
-                top = presented
-            }
-            if let navigation = top as? UINavigationController,
-               let visible = navigation.visibleViewController {
-                top = visible
-                while let presented = top.presentedViewController {
+            // صعود محدود بلا دورات: سلسلة تقديم شاذة لا تعلّق التطبيق.
+            for _ in 0..<20 {
+                if let presented = top.presentedViewController,
+                   presented !== top {
                     top = presented
-                }
-            }
-            if let tab = top as? UITabBarController,
-               let selected = tab.selectedViewController {
-                top = selected
-                while let presented = top.presentedViewController {
-                    top = presented
+                } else if let navigation = top as? UINavigationController,
+                          let visible = navigation.visibleViewController,
+                          visible !== top {
+                    top = visible
+                } else if let tab = top as? UITabBarController,
+                          let selected = tab.selectedViewController,
+                          selected !== top {
+                    top = selected
+                } else {
+                    break
                 }
             }
             return top

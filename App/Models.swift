@@ -32,6 +32,28 @@ struct ChannelRef: Codable, Equatable {
     var channelKey: String?
     var channelName: String?
     var directURL: String?
+
+    private enum CodingKeys: String, CodingKey {
+        case sourceId, channelKey, channelName, directURL
+    }
+
+    init(sourceId: UUID? = nil, channelKey: String? = nil,
+         channelName: String? = nil, directURL: String? = nil) {
+        self.sourceId = sourceId
+        self.channelKey = channelKey
+        self.channelName = channelName
+        self.directURL = directURL
+    }
+
+    /// توافق رجعي دفاعي: حقل ناقص أو تالف من إصدار قديم لا يمنع
+    /// فتح التطبيق؛ يصبح فارغاً ويبقى بقية المرجع صالحاً.
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        sourceId = try? container.decodeIfPresent(UUID.self, forKey: .sourceId)
+        channelKey = try? container.decodeIfPresent(String.self, forKey: .channelKey)
+        channelName = try? container.decodeIfPresent(String.self, forKey: .channelName)
+        directURL = try? container.decodeIfPresent(String.self, forKey: .directURL)
+    }
 }
 
 /// «قناة مدمجة» محفوظة: مصدر فيديو ومصدر صوت وتأخير بدء كل منهما
@@ -49,6 +71,30 @@ struct MatchSetup: Identifiable, Codable, Equatable {
     /// الصوت من مسار داخلي في قناة الفيديو نفسها (اتصال واحد).
     var useInternalAudio: Bool?
     var internalAudioLanguage: String?
+
+    private enum CodingKeys: String, CodingKey {
+        case id, name, videoURL, audioURL, offsetSeconds
+        case videoRef, audioRef, videoDelayMs, audioDelayMs
+        case useInternalAudio, internalAudioLanguage
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = (try? container.decodeIfPresent(UUID.self, forKey: .id)) ?? UUID()
+        name = (try? container.decodeIfPresent(String.self, forKey: .name)) ?? "قناة مدمجة"
+        videoURL = (try? container.decodeIfPresent(String.self, forKey: .videoURL)) ?? ""
+        audioURL = (try? container.decodeIfPresent(String.self, forKey: .audioURL)) ?? ""
+        let rawOffset = (try? container.decodeIfPresent(Double.self, forKey: .offsetSeconds)) ?? 0
+        offsetSeconds = rawOffset.isFinite ? min(max(rawOffset, -120), 120) : 0
+        videoRef = try? container.decodeIfPresent(ChannelRef.self, forKey: .videoRef)
+        audioRef = try? container.decodeIfPresent(ChannelRef.self, forKey: .audioRef)
+        let rawVideoDelay = (try? container.decodeIfPresent(Int.self, forKey: .videoDelayMs)) ?? 0
+        let rawAudioDelay = (try? container.decodeIfPresent(Int.self, forKey: .audioDelayMs)) ?? 0
+        videoDelayMs = min(max(rawVideoDelay, -120_000), 120_000)
+        audioDelayMs = min(max(rawAudioDelay, -120_000), 120_000)
+        useInternalAudio = (try? container.decodeIfPresent(Bool.self, forKey: .useInternalAudio)) ?? false
+        internalAudioLanguage = try? container.decodeIfPresent(String.self, forKey: .internalAudioLanguage)
+    }
 
     var effectiveVideoDelayMs: Int { videoDelayMs ?? 0 }
     var effectiveAudioDelayMs: Int { audioDelayMs ?? 0 }
@@ -76,6 +122,11 @@ enum SourceKind: String, Codable, CaseIterable, Identifiable {
     case xtream
     case m3u
 
+    init(from decoder: Decoder) throws {
+        let raw = try? decoder.singleValueContainer().decode(String.self)
+        self = SourceKind(rawValue: raw ?? "") ?? .m3u
+    }
+
     var id: String { rawValue }
     var title: String {
         switch self {
@@ -96,6 +147,22 @@ struct IPTVSource: Identifiable, Codable, Equatable {
     var playlistURL: String?
     /// حد الاتصالات المتزامنة كما أبلغه خادم Xtream (max_connections).
     var maxConnections: Int?
+
+    private enum CodingKeys: String, CodingKey {
+        case id, name, kind, host, username, playlistURL, maxConnections
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = (try? container.decodeIfPresent(UUID.self, forKey: .id)) ?? UUID()
+        name = (try? container.decodeIfPresent(String.self, forKey: .name)) ?? "مصدر محفوظ"
+        kind = (try? container.decodeIfPresent(SourceKind.self, forKey: .kind)) ?? .m3u
+        host = try? container.decodeIfPresent(String.self, forKey: .host)
+        username = try? container.decodeIfPresent(String.self, forKey: .username)
+        playlistURL = try? container.decodeIfPresent(String.self, forKey: .playlistURL)
+        let rawMax = try? container.decodeIfPresent(Int.self, forKey: .maxConnections)
+        maxConnections = rawMax.flatMap { $0 > 0 ? min($0, 100) : nil }
+    }
 
     init(id: UUID = UUID(), name: String, kind: SourceKind,
          host: String? = nil, username: String? = nil, playlistURL: String? = nil,
@@ -142,6 +209,25 @@ struct SavedChannel: Identifiable, Codable, Equatable {
     var group: String?
 
     var id: String { sourceId.uuidString + "|" + channelKey }
+
+    private enum CodingKeys: String, CodingKey {
+        case sourceId, channelKey, name, group
+    }
+
+    init(sourceId: UUID, channelKey: String, name: String, group: String? = nil) {
+        self.sourceId = sourceId
+        self.channelKey = channelKey
+        self.name = name
+        self.group = group
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        sourceId = (try? container.decodeIfPresent(UUID.self, forKey: .sourceId)) ?? UUID()
+        channelKey = (try? container.decodeIfPresent(String.self, forKey: .channelKey)) ?? ""
+        name = (try? container.decodeIfPresent(String.self, forKey: .name)) ?? "قناة محفوظة"
+        group = try? container.decodeIfPresent(String.self, forKey: .group)
+    }
 }
 
 /// تصنيف قنوات من اشتراك Xtream.
@@ -165,8 +251,15 @@ enum OffsetSource: String {
 
 /// وصف عربي واضح لإزاحة المزامنة.
 /// القيمة الموجبة تعني أن صوت التعليق متأخر عن الصورة، والسالبة تعني أنه متقدم عليها.
+/// تحويل آمن لأي قيمة محفوظة/محسوبة: NaN أو اللانهاية أو قيمة ضخمة
+/// لا تكرش التطبيق عند العرض أو التسجيل.
+func safeRoundedInt(_ value: Double, limit: Double = 1_000_000) -> Int {
+    guard value.isFinite else { return 0 }
+    return Int(min(max(value.rounded(), -limit), limit))
+}
+
 func offsetDescription(_ seconds: Double) -> String {
-    let value = Int(seconds.rounded())
+    let value = safeRoundedInt(seconds, limit: 120)
     if value == 0 { return "الصوت والصورة متطابقان" }
     if value > 0 { return "صوت التعليق متأخر عن الصورة \(value) ثانية" }
     return "صوت التعليق متقدم على الصورة \(-value) ثانية"

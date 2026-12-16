@@ -51,7 +51,12 @@ struct VideoSurfaceView: UIViewRepresentable {
 
 final class PlayerLayerView: UIView {
     override class var layerClass: AnyClass { AVPlayerLayer.self }
-    var playerLayer: AVPlayerLayer { layer as! AVPlayerLayer }
+    /// بلا تحويل قسري: طبقة احتياطية إن تغيّر نوع الطبقة لأي سبب،
+    /// فلا يكرش بناء المشغّل عند الإقلاع أو تبديل التبويب.
+    private lazy var fallbackLayer = AVPlayerLayer()
+    var playerLayer: AVPlayerLayer {
+        (layer as? AVPlayerLayer) ?? fallbackLayer
+    }
 
     /// المشغّل المطلوب عرضه؛ يُعاد ربطه عند عودة العرض للنافذة.
     private weak var desiredPlayer: AVPlayer?
