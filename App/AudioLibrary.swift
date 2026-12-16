@@ -17,6 +17,9 @@ struct AudioVoice: Identifiable, Codable, Equatable {
     /// مسار نسبي داخل مجلد ملفات الصوتيات الخاص بالتطبيق، لملف منسوخ
     /// من جهاز المستخدم يبقى بعد إعادة التشغيل.
     var localRelativePath: String?
+    /// نوع محتوى الصوت كما أعلنه الخادم عند الاستيراد إن عُرف،
+    /// تلميحاً لمشغّل iOS مع بث بلا امتداد في رابطه. لا يُعرض.
+    var mimeType: String? = nil
 
     var subtitle: String? {
         let parts = [group, language].compactMap { value -> String? in
@@ -128,6 +131,21 @@ enum AudioTokenApplier {
             items.append(URLQueryItem(name: parameterName, value: token))
         }
         components.queryItems = items
+        return components.url ?? url
+    }
+
+    /// إزالة معامل التوكن من رابط سيُحفظ محلياً، إن كان توكن خانة
+    /// التوكن سيُطبَّق عند التشغيل؛ حتى لا تُحفظ نسخة قديمة منه ولا
+    /// يُطبَّق مرتين. بلا توكن محفوظ يبقى الرابط كما أدخله المستخدم.
+    static func strip(from url: URL, parameter: String) -> URL {
+        guard var components = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              let items = components.queryItems else {
+            return url
+        }
+        let name = parameter.trimmingCharacters(in: .whitespacesAndNewlines)
+        let parameterName = name.isEmpty ? "token" : name
+        let kept = items.filter { $0.name != parameterName }
+        components.queryItems = kept.isEmpty ? nil : kept
         return components.url ?? url
     }
 }
@@ -395,6 +413,125 @@ enum AudioPlaylistParser {
     }
 }
 
+
+/// نتيجة فحص خفيف لرابط صوتيات: أول جزء من البيانات فقط إن كان
+/// بثاً، أو القائمة كاملة إن كانت قائمة نصية ضمن الحد.
+struct LinkProbeResult {
+    var data: Data
+    var response: URLResponse
+    /// توقف الفحص مبكراً لأن البيانات بث لا قائمة، فلم ننزّل البث كله.
+    var truncated: Bool
+}
+
+/// جالب فحص بحدود: يقرأ نوع المحتوى وأول جزء، ويتوقف فوراً إن كان
+/// صوتاً مفرداً، ويكمل فقط إن بدت البيانات قائمة تشغيل. هذا يمنع
+/// تنزيل بث حي لا نهائي عند استيراد رابط صوت واحد.
+final class LinkProbeFetcher: NSObject, URLSessionDataDelegate, @unchecked Sendable {
+    private let lock = NSLock()
+    private var data = Data()
+    private var response: URLResponse?
+    private var continuation: CheckedContinuation<LinkProbeResult, Error>?
+    private var finished = false
+    private var session: URLSession?
+
+    private static let decisionBytes = 65_536
+
+    static func fetch(request: URLRequest) async throws -> LinkProbeResult {
+        let fetcher = LinkProbeFetcher()
+        return try await withCheckedThrowingContinuation { continuation in
+            fetcher.begin(request: request, continuation: continuation)
+        }
+    }
+
+    private func begin(request: URLRequest,
+                       continuation: CheckedContinuation<LinkProbeResult, Error>) {
+        lock.lock()
+        self.continuation = continuation
+        lock.unlock()
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.timeoutIntervalForRequest = 20
+        configuration.timeoutIntervalForResource = 30
+        let session = URLSession(configuration: configuration,
+                                 delegate: self, delegateQueue: nil)
+        self.session = session
+        session.dataTask(with: request).resume()
+    }
+
+    private func finish(truncated: Bool, error: Error? = nil) {
+        lock.lock()
+        guard !finished else { lock.unlock(); return }
+        finished = true
+        let continuation = self.continuation
+        self.continuation = nil
+        let data = self.data
+        let response = self.response
+        lock.unlock()
+        session?.invalidateAndCancel()
+        session = nil
+        if let error {
+            continuation?.resume(throwing: error)
+        } else if let response {
+            continuation?.resume(returning: LinkProbeResult(
+                data: data, response: response, truncated: truncated))
+        } else {
+            continuation?.resume(throwing: URLError(.badServerResponse))
+        }
+    }
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask,
+                    didReceive response: URLResponse,
+                    completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
+        lock.lock()
+        self.response = response
+        lock.unlock()
+        let contentType = response.mimeType?.lowercased() ?? ""
+        // نوع صوتي صريح: بث مفرد، لا حاجة لتنزيل أي بيانات.
+        if contentType.hasPrefix("audio/"), !contentType.contains("mpegurl") {
+            completionHandler(.cancel)
+            finish(truncated: true)
+            return
+        }
+        completionHandler(.allow)
+    }
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask,
+                    didReceive chunk: Data) {
+        lock.lock()
+        data.append(chunk)
+        let current = data
+        let contentType = response?.mimeType?.lowercased() ?? ""
+        lock.unlock()
+
+        if current.count > AudioPlaylistParser.maxPlaylistBytes {
+            // أكبر من حد القائمة: إن لم تكن قائمة فهو بث مفرد.
+            finish(truncated: !AudioPlaylistParser.looksLikePlaylist(current))
+            return
+        }
+        guard current.count >= Self.decisionBytes else { return }
+        let isPlaylist = AudioPlaylistParser.looksLikePlaylist(current)
+            || contentType.contains("mpegurl")
+        if !isPlaylist {
+            // أول 64 كيلوبايت بلا علامات قائمة: بث صوت مفرد غالباً،
+            // نتوقف هنا بدل تنزيل بث حي بلا نهاية.
+            finish(truncated: true)
+        }
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask,
+                    didCompleteWithError error: Error?) {
+        if let error {
+            // إلغاؤنا المبكر بعد قرار البث المفرد ليس فشلاً.
+            lock.lock()
+            let alreadyFinished = finished
+            lock.unlock()
+            if alreadyFinished { return }
+            finish(truncated: false, error: error)
+        } else {
+            finish(truncated: false)
+        }
+    }
+}
+
 /// استيراد ملف صوتيات من الجهاز أو رابط يدخله المستخدم. كل العمل
 /// الثقيل (قراءة، نسخ، تحليل، جلب) خارج الخيط الرئيسي.
 enum AudioLibraryImporter {
@@ -482,63 +619,134 @@ enum AudioLibraryImporter {
             "هذا الملف ليس قائمة صوتيات (M3U/M3U8) ولا ملفاً صوتياً مدعوماً.")
     }
 
-    /// استيراد رابط ملف صوتيات أدخله المستخدم: يُجلب وقت الاستيراد
-    /// ويُحلَّل، ولا يُعرض رابطه الكامل في الواجهة بعدها.
+    /// استيراد رابط أدخله المستخدم: قد يكون قائمة صوتيات M3U/M3U8
+    /// فيها أصوات كثيرة، أو رابط بث صوت مفرد بلا امتداد مع معامل
+    /// توكن في استعلامه. لا ننزّل البث كله: نفحص نوع المحتوى وأول
+    /// جزء خفيف فقط، فإن كان قائمة حلّلناها، وإن كان بثاً مفرداً
+    /// قبلناه صوتاً واحداً بدل محاولة قراءته قائمة حتى المهلة.
     static func importLink(from url: URL, token: String? = nil,
                            tokenParameter: String = "token") async throws -> AudioFileLibrary {
-        // توكن المستخدم يُطبَّق على رابط الملف قبل جلبه، فيقرأه الخادم
+        // توكن المستخدم يُطبَّق على الرابط قبل فحصه، فيقرأه الخادم
         // ويعمل؛ ولا يُعرض الرابط الناتج في أي مكان.
         let fetchURL = AudioTokenApplier.apply(to: url, token: token,
                                                parameter: tokenParameter)
         var request = URLRequest(url: fetchURL)
-        request.timeoutInterval = 25
-        request.setValue("Moalliq/3.1.4", forHTTPHeaderField: "User-Agent")
+        request.timeoutInterval = 20
+        request.setValue("Moalliq/3.1.5", forHTTPHeaderField: "User-Agent")
+        request.setValue("application/vnd.apple.mpegurl, audio/*, text/plain, */*",
+                         forHTTPHeaderField: "Accept")
 
-        let data: Data
-        let response: URLResponse
+        let probe: LinkProbeResult
         do {
-            (data, response) = try await URLSession.shared.data(for: request)
+            probe = try await LinkProbeFetcher.fetch(request: request)
         } catch {
             throw AudioLibraryError.message(
-                "تعذّر جلب ملف الصوتيات من الرابط. تأكد من اتصالك ومن صحة الرابط ثم حاول مرة أخرى.")
+                "تعذّر الوصول إلى رابط الصوتيات. تأكد من اتصالك ومن صحة الرابط ثم حاول مرة أخرى.")
         }
-        if let http = response as? HTTPURLResponse,
+
+        if let http = probe.response as? HTTPURLResponse,
            !(200...299).contains(http.statusCode) {
+            if http.statusCode == 401 || http.statusCode == 403 {
+                throw AudioLibraryError.message(
+                    "رفض الخادم الرابط (\(http.statusCode)): التوكن على الأرجح مرفوض أو منتهٍ أو غير موجود. ضع توكنك الصحيح في خانة التوكن ثم أعد الاستيراد، أو تأكد أن الرابط نفسه يحمل توكناً صالحاً.")
+            }
+            if http.statusCode == 404 || http.statusCode == 410 {
+                throw AudioLibraryError.message(
+                    "لم يجد الخادم هذا الرابط (\(http.statusCode)). تأكد من الرابط كاملاً ثم حاول مرة أخرى.")
+            }
             throw AudioLibraryError.message(
-                "تعذّر جلب ملف الصوتيات (رد الخادم \(http.statusCode)). تأكد من الرابط وحاول مرة أخرى.")
+                "تعذّر جلب رابط الصوتيات (رد الخادم \(http.statusCode)). تأكد من الرابط وحاول مرة أخرى.")
+        }
+
+        let contentType = probe.response.mimeType?.lowercased() ?? ""
+        let ext = url.pathExtension.lowercased()
+        let data = probe.data
+        let isPlaylist = AudioPlaylistParser.looksLikePlaylist(data)
+            || contentType.contains("mpegurl")
+            || ext == "m3u" || ext == "m3u8"
+
+        // بث صوت مفرد: نوع محتوى صوتي، أو بيانات صوتية معروفة، أو
+        // فحص توقف مبكراً لأن البيانات ليست قائمة. يُقبل صوتاً واحداً.
+        let isAudioStream = contentType.hasPrefix("audio/")
+            || audioExtensions.contains(ext)
+            || looksLikeAudioData(data)
+            || (probe.truncated && !isPlaylist)
+        if isAudioStream, !AudioPlaylistParser.looksLikePlaylist(data) {
+            return singleVoiceLibrary(from: url, token: token,
+                                      tokenParameter: tokenParameter,
+                                      mimeType: contentType.isEmpty ? nil : contentType)
+        }
+
+        if contentType.contains("text/html"), !isPlaylist {
+            throw AudioLibraryError.message(
+                "أعاد الرابط صفحة ويب لا قائمة صوتيات ولا بثاً صوتياً. قد يكون التوكن مرفوضاً أو منتهياً، أو الرابط صفحة تسجيل دخول؛ ضع توكنك في خانة التوكن أو جرّب رابط الملف المباشر.")
         }
         guard data.count <= AudioPlaylistParser.maxPlaylistBytes else {
             throw AudioLibraryError.message(
                 "ملف الصوتيات أكبر من الحد المسموح (8 ميغابايت). جرّب ملفاً أصغر.")
         }
-
-        let baseName = url.deletingPathExtension().lastPathComponent
-            .removingPercentEncoding ?? url.deletingPathExtension().lastPathComponent
-        let libraryName = baseName.isEmpty ? "ملف صوتيات" : baseName
-
-        // رابط صوت مباشر لا قائمة: صوت واحد باسمه.
-        if audioExtensions.contains(url.pathExtension.lowercased()),
-           !AudioPlaylistParser.looksLikePlaylist(data) {
-            let voice = AudioVoice(
-                id: UUID(), number: 1,
-                name: baseName.isEmpty ? "صوت 1" : baseName,
-                group: nil, language: nil,
-                urlString: url.absoluteString, localRelativePath: nil)
-            return AudioFileLibrary(id: UUID(), name: libraryName, origin: .link,
-                                    importedAt: Date(), voices: [voice])
-        }
-
         guard let text = AudioPlaylistParser.decodeText(data) else {
             throw AudioLibraryError.message(
-                "تعذّرت قراءة ملف الصوتيات من الرابط. تأكد أنه ملف M3U/M3U8 نصي.")
+                "تعذّرت قراءة ملف الصوتيات من الرابط. تأكد أنه ملف M3U/M3U8 نصي، أو رابط بث صوت مفرد.")
         }
-        let voices = AudioPlaylistParser.parse(text: text, baseURL: fetchURL)
+        // الروابط النسبية تُحل مقابل الرابط الأصلي لا رابط الفحص
+        // المحمّل بالتوكن، حتى لا يُحفظ التوكن داخل كل صوت ولا
+        // يُطبَّق مرتين عند التشغيل.
+        let voices = AudioPlaylistParser.parse(text: text, baseURL: url)
         guard !voices.isEmpty else {
             throw AudioLibraryError.message(
-                "لم أجد أصواتاً في ملف الرابط. تأكد أنه قائمة M3U فيها أسطر #EXTINF وروابط، أو قائمة HLS فيها مسارات صوت.")
+                "لم أجد أصواتاً في ملف الرابط. تأكد أنه قائمة M3U فيها أسطر #EXTINF وروابط، أو قائمة HLS فيها مسارات صوت، أو رابط بث صوت مفرد.")
         }
-        return AudioFileLibrary(id: UUID(), name: libraryName, origin: .link,
-                                importedAt: Date(), voices: voices)
+        let baseName = url.deletingPathExtension().lastPathComponent
+            .removingPercentEncoding ?? url.deletingPathExtension().lastPathComponent
+        return AudioFileLibrary(
+            id: UUID(),
+            name: baseName.isEmpty ? "ملف صوتيات" : baseName,
+            origin: .link, importedAt: Date(), voices: voices)
+    }
+
+    /// مكتبة صوت واحد من رابط بث مفرد بلا امتداد غالباً. الاسم من
+    /// آخر مقطع في المسار: رقم يصبح «صوت N»، وغيره يبقى كما هو.
+    private static func singleVoiceLibrary(from url: URL, token: String?,
+                                           tokenParameter: String,
+                                           mimeType: String?) -> AudioFileLibrary {
+        let last = url.lastPathComponent.removingPercentEncoding
+            ?? url.lastPathComponent
+        let stem = url.deletingPathExtension().lastPathComponent
+            .removingPercentEncoding ?? last
+        let isNumeric = !stem.isEmpty && stem.allSatisfy { $0.isNumber }
+        let voiceName = isNumeric ? "صوت \(stem)"
+            : (stem.isEmpty ? "صوت 1" : stem)
+        // إن كان توكن خانة التوكن سيُطبَّق عند التشغيل، لا نحفظ
+        // نسخة منه داخل الرابط المخزن؛ وإن لم يوجد بقي الرابط كما
+        // أدخله المستخدم محلياً حتى يعمل بتوكنه المدمج.
+        let storedURL = (token?.isEmpty == false)
+            ? AudioTokenApplier.strip(from: url, parameter: tokenParameter)
+            : url
+        let voice = AudioVoice(
+            id: UUID(), number: 1, name: voiceName,
+            group: nil, language: nil,
+            urlString: storedURL.absoluteString, localRelativePath: nil,
+            mimeType: mimeType)
+        return AudioFileLibrary(
+            id: UUID(), name: "رابط صوت مباشر", origin: .link,
+            importedAt: Date(), voices: [voice])
+    }
+
+    /// بصمات بيانات صوتية معروفة في أول البث، لتمييزه من قائمة نصية
+    /// حتى إن أعلن الخادم نوع محتوى عاماً.
+    static func looksLikeAudioData(_ data: Data) -> Bool {
+        guard data.count >= 4 else { return false }
+        let head = [UInt8](data.prefix(12))
+        if head.starts(with: [0x49, 0x44, 0x33]) { return true } // ID3 / MP3
+        if head.starts(with: [0x4F, 0x67, 0x67, 0x53]) { return true } // OggS
+        if head.starts(with: [0x66, 0x4C, 0x61, 0x43]) { return true } // fLaC
+        if head.starts(with: [0x52, 0x49, 0x46, 0x46]) { return true } // RIFF/WAV
+        if head.count >= 8,
+           Array(head[4..<8]) == [0x66, 0x74, 0x79, 0x70] { return true } // ftyp
+        // إطار ADTS/AAC أو MP3 بلا وسم: بتات مزامنة 0xFFF.
+        if head[0] == 0xFF, head[1] & 0xF0 == 0xF0 { return true }
+        return false
     }
 
     /// نسخ ملف من جهاز المستخدم إلى مجلد مكتبته الخاص بالتطبيق.
@@ -577,8 +785,14 @@ extension MatchEngine {
         guard !isImportingAudioFile else { return }
         isImportingAudioFile = true
         audioFileMessage = nil
+        // وصول آمن يُمسك من لحظة الاختيار حتى ينتهي النسخ والقراءة،
+        // حتى لا تنتهي صلاحية رابط الملف قبل العمل الخلفي.
+        let scoped = url.startAccessingSecurityScopedResource()
         Task {
-            defer { isImportingAudioFile = false }
+            defer {
+                if scoped { url.stopAccessingSecurityScopedResource() }
+                isImportingAudioFile = false
+            }
             do {
                 let library = try await Task.detached(priority: .userInitiated) {
                     try AudioLibraryImporter.importFile(from: url)
@@ -697,7 +911,9 @@ extension MatchEngine {
             parameter: audioTokenParameterName)
         let loaded = load(kind: .audio, urlString: playURL.absoluteString,
                           name: voice.name, rememberLink: false, ref: nil,
-                          sourceLabel: "ملف صوتيات «\(library.name)»") { [weak self] in
+                          sourceLabel: "ملف صوتيات «\(library.name)»",
+                          preferExactURL: true,
+                          mimeType: voice.mimeType) { [weak self] in
             guard wasPlaying else { return }
             self?.reapplyOffsetAfterAudioSwitch()
         }

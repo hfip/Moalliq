@@ -198,12 +198,49 @@ extension ContentView {
     var audioFilesCard: some View {
         VStack(alignment: .leading, spacing: 12) {
             sectionTitle("ملفات الصوتيات")
-            Text("ملفات صوتيات رفعتها من جهازك أو استوردتها برابط، بأصواتها المستخرجة بأسمائها. محفوظة محلياً على هذا الجهاز حتى لا تعيد الرفع كل مرة، والاستيراد الجديد من زر «تبديل الصوت» في المشغّل.")
+            Text("ملفات صوتيات رفعتها من جهازك أو استوردتها برابط، بأصواتها المستخرجة بأسمائها. محفوظة محلياً على هذا الجهاز حتى لا تعيد الرفع كل مرة، والاستيراد من هنا أو من زر «تبديل الصوت» في المشغّل.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
             Text("تنبيه خصوصية: روابط ملفات الصوتيات قد تحمل رموز وصول، فلا تشاركها. لا تُعرض كاملة في الواجهة، وتُحفظ محلياً فقط.")
                 .font(.caption2)
                 .foregroundStyle(.orange)
+
+            // الاستيراد متاح من الإعدادات أيضاً، ومنتقي الملفات هنا
+            // يُقدَّم من جذر التطبيق مباشرة بلا ورقة فوق ورقة.
+            Button {
+                openAudioFileImporter(fromSwitchSheet: false)
+            } label: {
+                if engine.isImportingAudioFile {
+                    HStack(spacing: 8) {
+                        ProgressView()
+                        Text("جارٍ قراءة ملف الصوتيات…")
+                    }
+                    .frame(maxWidth: .infinity)
+                } else {
+                    Label("رفع ملف صوتيات من الجهاز", systemImage: "folder.badge.plus")
+                        .frame(maxWidth: .infinity)
+                }
+            }
+            .buttonStyle(.borderedProminent)
+            .disabled(engine.isImportingAudioFile)
+
+            HStack(spacing: 8) {
+                TextField("رابط ملف صوتيات أو رابط صوت مفرد", text: $audioFileLinkText)
+                    .textFieldStyle(.roundedBorder)
+                    .autocorrectionDisabled()
+                    .textInputAutocapitalization(.never)
+                    .environment(\.layoutDirection, .leftToRight)
+                Button("استيراد") {
+                    engine.importAudioLink(audioFileLinkText)
+                    audioFileLinkText = ""
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(engine.isImportingAudioFile
+                          || audioFileLinkText.trimmingCharacters(in: .whitespaces).isEmpty)
+            }
+            Text("الرابط قد يكون قائمة M3U/M3U8 فيها أصوات كثيرة، أو رابط صوت مفرد بلا امتداد؛ يقبله التطبيق صوتاً واحداً ويطبّق توكنك عليه.")
+                .font(.caption2)
+                .foregroundStyle(.secondary)
 
             audioTokenField
 
@@ -510,7 +547,7 @@ extension ContentView {
         switch (version, build) {
         case let (version?, build?): return "\(version) (\(build))"
         case let (version?, nil): return version
-        default: return "3.1.4"
+        default: return "3.1.5"
         }
     }
 }

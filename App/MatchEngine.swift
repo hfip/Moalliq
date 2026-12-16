@@ -171,6 +171,11 @@ final class MatchEngine: ObservableObject {
         var index: Int = 0
         var name: String
         var generation: Int = 0
+        /// نوع محتوى معلن عند استيراد صوت مفرد، تلميح للمشغّل مع
+        /// رابط بلا امتداد. يُستخدم مع الرابط الأصلي الدقيق فقط.
+        var mimeType: String?
+        /// صوت من ملف صوتيات مستورد: فشله قد يعني توكناً مرفوضاً.
+        var isImportedAudio = false
     }
     private var videoContext: LoadContext?
     private var audioContext: LoadContext?
@@ -649,6 +654,7 @@ final class MatchEngine: ObservableObject {
     func load(kind: StreamKind, urlString: String, name: String? = nil,
               rememberLink: Bool = true, ref: ChannelRef? = nil,
               connectionConfirmed: Bool = false, sourceLabel: String? = nil,
+              preferExactURL: Bool = false, mimeType: String? = nil,
               afterLoad: (() -> Void)? = nil) -> Bool {
         let trimmed = urlString.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let url = URL(string: trimmed),
@@ -685,6 +691,8 @@ final class MatchEngine: ObservableObject {
                                        rememberLink: rememberLink, ref: ref,
                                        connectionConfirmed: true,
                                        sourceLabel: sourceLabel,
+                                       preferExactURL: preferExactURL,
+                                       mimeType: mimeType,
                                        afterLoad: afterLoad)
                     }
                     return false
@@ -702,13 +710,18 @@ final class MatchEngine: ObservableObject {
 
         // بدائل صيغة الرابط: بعض القنوات تعمل عند المزوّد ولا تعمل في
         // AVPlayer بصيغة واحدة؛ نجرب .m3u8 ثم بلا امتداد ثم .ts عند الفشل.
-        let candidates = Self.streamCandidates(for: url)
+        // صوت مستورد من ملف/رابط مفرد: الرابط الأصلي الدقيق أولاً
+        // دون أي تعديل امتداد، خاصة إن حمل استعلام توكن أو مسار بث
+        // بلا امتداد؛ البدائل بعده فقط وتحفظ الاستعلام كما هو.
+        let candidates = preferExactURL
+            ? Self.exactFirstCandidates(for: url)
+            : Self.streamCandidates(for: url)
         let displayName = name ?? linkTitle(trimmed)
         switch kind {
         case .video:
             videoURL = candidates.first ?? url
             videoName = displayName
-            videoContext = LoadContext(candidates: candidates, name: displayName)
+            videoContext = LoadContext(candidates: candidates, name: displayName, mimeType: mimeType)
             internalAudioTracks = []
             selectedInternalAudioTrackId = nil
             internalAudioGroup = nil
@@ -719,7 +732,7 @@ final class MatchEngine: ObservableObject {
         case .audio:
             audioURL = candidates.first ?? url
             audioName = displayName
-            audioContext = LoadContext(candidates: candidates, name: displayName)
+            audioContext = LoadContext(candidates: candidates, name: displayName, mimeType: mimeType, isImportedAudio: sourceLabel != nil)
             if rememberLink { remember(link: trimmed, kind: .audio) }
         }
         startAttempt(kind: kind)
@@ -734,6 +747,17 @@ final class MatchEngine: ObservableObject {
     /// يدعمه AVPlayer، لكن بعض الخوادم ترد به HLS). الروابط الأخرى
     /// بامتداد .ts/.m3u8 أو معرّف رقمي تحصل على البدائل نفسها، وغيرها
     /// يبقى كما هو. الاستعلام يُحفظ كما هو.
+    /// الرابط الأصلي الدقيق أولاً، ثم بدائل الصيغة المعتادة بعده
+    /// دون تكرار. لروابط الصوت المستوردة بلا امتداد مع توكن، حيث
+    /// إضافة .m3u8 أولاً قد تفسد مساراً يعمل كما هو.
+    static func exactFirstCandidates(for url: URL) -> [URL] {
+        var result = [url]
+        for candidate in streamCandidates(for: url) where !result.contains(candidate) {
+            result.append(candidate)
+        }
+        return result
+    }
+
     static func streamCandidates(for url: URL) -> [URL] {
         if url.isFileURL { return [url] }
         let ext = url.pathExtension.lowercased()
@@ -786,11 +810,18 @@ final class MatchEngine: ObservableObject {
 
     /// عنصر مشغّل بترويسات مناسبة لبعض خوادم IPTV التي ترفض غياب
     /// User-Agent. لا تُحفظ أي بيانات اعتماد خارج الرابط نفسه وقت التشغيل.
-    private func makeItem(url: URL) -> AVPlayerItem {
-        let asset = AVURLAsset(url: url, options: [
-            "AVURLAssetHTTPHeaderFieldsKey": ["User-Agent": "Moalliq/3.1.4"],
+    private func makeItem(url: URL, mimeType: String? = nil) -> AVPlayerItem {
+        var options: [String: Any] = [
+            "AVURLAssetHTTPHeaderFieldsKey": ["User-Agent": "Moalliq/3.1.5"],
             AVURLAssetPreferPreciseDurationAndTimingKey: false
-        ])
+        ]
+        // بث صوت بلا امتداد: تلميح نوع المحتوى المعلن عند الاستيراد
+        // يساعد المشغّل على التعرف عليه بدل تخمينه من المسار.
+        if let mimeType, mimeType.hasPrefix("audio/"),
+           !mimeType.contains("mpegurl") {
+            options["AVURLAssetOutOfBandMIMETypeKey"] = mimeType
+        }
+        let asset = AVURLAsset(url: url, options: options)
         // لا نفرض مدة تخزين أمامي: فرض 5 ثوانٍ على بث حي قد يؤخر
         // البدء ويزيد التقطيع؛ الافتراضي التلقائي أنسب للبث المباشر.
         let item = AVPlayerItem(asset: asset)
@@ -820,7 +851,7 @@ final class MatchEngine: ObservableObject {
         } else {
             setAttemptText(nil, kind: kind)
         }
-        let item = makeItem(url: url)
+        let item = makeItem(url: url, mimeType: context.index == 0 ? context.mimeType : nil)
         player(for: kind).replaceCurrentItem(with: item)
         observe(item: item, kind: kind)
         applyVolumes()
@@ -879,7 +910,8 @@ final class MatchEngine: ObservableObject {
         closeStream(kind: kind, keepState: true)
         setAttemptText(nil, kind: kind)
         setState(.failed(failureText(for: kind, error: error, timedOut: timedOut,
-                                     attempts: context.candidates.count)), kind: kind)
+                                     attempts: context.candidates.count,
+                                     isImportedAudio: context.isImportedAudio)), kind: kind)
     }
 
     /// إعادة محاولة يدوية من أول صيغة، بعد إغلاق أي بث حالي.
@@ -1199,11 +1231,15 @@ final class MatchEngine: ObservableObject {
     /// حدّ صادق: AVPlayer يدعم HLS أساساً؛ قناة بصيغة MPEG-TS خام أو
     /// ترميز غير مدعوم قد تعمل في مشغّلات أخرى ولا تعمل هنا مهما جرّبنا.
     private func failureText(for kind: StreamKind, error: Error?,
-                             timedOut: Bool, attempts: Int) -> String {
+                             timedOut: Bool, attempts: Int,
+                             isImportedAudio: Bool = false) -> String {
         let subject = kind == .video ? "قناة الفيديو" : "صوت التعليق"
         let tried = attempts > 1 ? " جرّبت \(attempts) صيغ للرابط." : ""
+        let tokenHint = isImportedAudio
+            ? " وإن كان هذا الصوت من ملف صوتيات برابط توكن، فقد يكون التوكن مرفوضاً أو منتهياً؛ تأكد من خانة التوكن في الإعدادات ثم اضغط «إعادة المحاولة»."
+            : ""
         if timedOut {
-            return "تعذّر تشغيل \(subject): لم يرد البث خلال المهلة.\(tried) السبب المحتمل: خادم بطيء أو رابط لا يصل أو حد اتصالات مستهلك. اضغط «إعادة المحاولة» أو جرّب قناة أخرى."
+            return "تعذّر تشغيل \(subject): لم يرد البث خلال المهلة.\(tried) السبب المحتمل: خادم بطيء أو رابط لا يصل أو حد اتصالات مستهلك. اضغط «إعادة المحاولة» أو جرّب قناة أخرى.\(tokenHint)"
         }
         let nsError = error as NSError?
         let underlying = nsError?.userInfo[NSUnderlyingErrorKey] as? NSError
@@ -1215,9 +1251,9 @@ final class MatchEngine: ObservableObject {
             return "تعذّر تشغيل \(subject): تعذّر الوصول إلى خادم القناة.\(tried) قد يكون الخادم متوقفاً أو الرابط قديماً أو الاتصال محجوباً."
         }
         if codes.contains(where: { [-1011, -1100, -11828].contains($0) }) {
-            return "تعذّر تشغيل \(subject): الخادم رفض الرابط أو لم يجده.\(tried) قد تكون بيانات الاشتراك أو حد الاتصالات أو انتهاء الرابط هو السبب."
+            return "تعذّر تشغيل \(subject): الخادم رفض الرابط أو لم يجده.\(tried) قد تكون بيانات الاشتراك أو حد الاتصالات أو انتهاء الرابط هو السبب.\(tokenHint)"
         }
-        return "تعذّر تشغيل \(subject).\(tried) السبب المحتمل: صيغة بث لا يدعمها مشغّل iOS (يدعم HLS/m3u8 أساساً، وبعض القنوات MPEG-TS خام تعمل في مشغّلات أخرى ولا تعمل هنا)، أو رابط يحتاج تسجيل دخول. جرّب «إعادة المحاولة» أو قناة بديلة."
+        return "تعذّر تشغيل \(subject).\(tried) السبب المحتمل: صيغة بث لا يدعمها مشغّل iOS (يدعم HLS/m3u8 أساساً، وبعض القنوات MPEG-TS خام تعمل في مشغّلات أخرى ولا تعمل هنا)، أو رابط يحتاج تسجيل دخول. جرّب «إعادة المحاولة» أو قناة بديلة.\(tokenHint)"
     }
 
     // MARK: - التشغيل الموحّد والمزامنة

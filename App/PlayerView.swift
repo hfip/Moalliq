@@ -583,18 +583,6 @@ extension ContentView {
                 switchSearchTask?.cancel()
                 audioVoiceSearchTask?.cancel()
             }
-            .fileImporter(isPresented: $showAudioFileImporter,
-                          allowedContentTypes: audioFileContentTypes,
-                          allowsMultipleSelection: false) { result in
-                switch result {
-                case .success(let urls):
-                    if let url = urls.first {
-                        engine.importAudioFile(from: url)
-                    }
-                case .failure:
-                    engine.audioFileMessage = "تعذّر فتح منتقي الملفات. حاول مرة أخرى."
-                }
-            }
             .onChange(of: engine.channelsRevision) { _, _ in
                 if switchSourceId != nil { refreshSwitchChannels() }
             }
@@ -653,13 +641,61 @@ extension ContentView {
     /// أنواع ملفات الصوتيات المقبولة في منتقي الجهاز: قوائم M3U/M3U8
     /// وملفات نصية وصوتية.
     var audioFileContentTypes: [UTType] {
-        var types: [UTType] = [.audio, .plainText, .text]
+        // أنواع واسعة عمداً: امتدادا m3u/m3u8 قد لا يكون لهما نوع
+        // معروف عند النظام فيُحجب الملف أو لا يفتح المنتقي أصلاً؛
+        // .item يسمح باختيار أي ملف، والتحقق الحقيقي بالامتداد
+        // والمحتوى يتم بعد الاختيار في المستورد برسالة عربية واضحة.
+        var types: [UTType] = [.item, .data, .audio, .plainText, .text]
         for ext in ["m3u", "m3u8"] {
-            if let type = UTType(filenameExtension: ext) {
+            if let type = UTType(filenameExtension: ext, conformingTo: .data) {
                 types.append(type)
             }
         }
         return types
+    }
+
+    /// فتح منتقي ملفات الصوتيات من جذر التطبيق. إن كنا داخل ورقة
+    /// تبديل الصوت أغلقناها أولاً ثم فتحنا المنتقي، وأعدنا فتح
+    /// الورقة بعد الاختيار أو الإلغاء حتى يرى المستخدم النتيجة.
+    func openAudioFileImporter(fromSwitchSheet: Bool) {
+        guard !engine.isImportingAudioFile else { return }
+        reopenAudioSwitchAfterFileImport = fromSwitchSheet
+        engine.audioFileMessage = nil
+        if fromSwitchSheet {
+            showAudioSwitch = false
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.55) {
+                showAudioFileImporter = true
+            }
+        } else {
+            showAudioFileImporter = true
+        }
+    }
+
+    /// نتيجة منتقي الملفات: اختيار يُستورد فوراً، وإلغاء أو فشل
+    /// له رسالة عربية واضحة بدل الصمت الذي كان يحدث.
+    func handleAudioFileImportResult(_ result: Result<[URL], Error>) {
+        let reopen = reopenAudioSwitchAfterFileImport
+        reopenAudioSwitchAfterFileImport = false
+        switch result {
+        case .success(let urls):
+            if let url = urls.first {
+                engine.importAudioFile(from: url)
+            } else {
+                engine.audioFileMessage = "لم يُختر أي ملف. اضغط «رفع ملف صوتيات من الجهاز» واختر ملف M3U/M3U8 أو ملفاً صوتياً."
+            }
+        case .failure(let error):
+            let nsError = error as NSError
+            if nsError.code == NSUserCancelledError {
+                engine.audioFileMessage = "أُلغي اختيار الملف. لم يُستورد شيء؛ اضغط الزر مرة أخرى إن أردت اختيار ملف صوتيات."
+            } else {
+                engine.audioFileMessage = "تعذّر فتح منتقي الملفات أو قراءة اختيارك. جرّب مرة أخرى، أو الصق رابط ملف الصوتيات بدل الرفع."
+            }
+        }
+        if reopen {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) {
+                showAudioSwitch = true
+            }
+        }
     }
 
     /// ملفات الصوتيات في خطوة اختيار مصدر الصوت: رفع من الجهاز أو
@@ -676,7 +712,7 @@ extension ContentView {
             .foregroundStyle(.secondary)
 
         Button {
-            showAudioFileImporter = true
+            openAudioFileImporter(fromSwitchSheet: true)
         } label: {
             if engine.isImportingAudioFile {
                 HStack(spacing: 8) {
@@ -693,7 +729,7 @@ extension ContentView {
         .disabled(engine.isImportingAudioFile)
 
         HStack(spacing: 8) {
-            TextField("رابط ملف صوتيات M3U/M3U8", text: $audioFileLinkText)
+            TextField("رابط ملف صوتيات أو رابط صوت مفرد", text: $audioFileLinkText)
                 .textFieldStyle(.roundedBorder)
                 .autocorrectionDisabled()
                 .textInputAutocapitalization(.never)

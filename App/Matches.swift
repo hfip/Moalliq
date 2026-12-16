@@ -428,7 +428,11 @@ extension MatchEngine {
     @discardableResult
     func switchAudio(toDirectLink link: String) -> Bool {
         let wasPlaying = isPlaying
-        return load(kind: .audio, urlString: link) { [weak self] in
+        // رابط صوت مباشر ملصوق: جرّبه كما هو أولاً دون تعديل امتداد،
+        // ولا تحفظه في آخر الروابط إن حمل توكناً في استعلامه.
+        return load(kind: .audio, urlString: link,
+                    rememberLink: !link.contains("token="),
+                    preferExactURL: true) { [weak self] in
             guard wasPlaying else { return }
             self?.reapplyOffsetAfterAudioSwitch()
         }

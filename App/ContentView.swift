@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import UniformTypeIdentifiers
 
 /// تبويبات «معلّق» الخمسة في الدوك السفلي.
 enum AppTab: Hashable {
@@ -10,7 +11,7 @@ enum AppTab: Hashable {
     case settings
 }
 
-/// جذر واجهة «معلّق» 3.1.4: تطبيق IPTV مباريات بدوك سفلي من خمسة
+/// جذر واجهة «معلّق» 3.1.5: تطبيق IPTV مباريات بدوك سفلي من خمسة
 /// تبويبات، كل صفحة لغرضها، بدل الصفحة الواحدة المكدّسة سابقاً.
 /// كل الروابط والمصادر يدخلها المستخدم بنفسه؛ لا قنوات مدمجة.
 struct ContentView: View {
@@ -61,6 +62,10 @@ struct ContentView: View {
     @State var switchSearchTask: Task<Void, Never>?
     // ملفات الصوتيات: رفع من الجهاز أو رابط، ثم أصواتها بالبحث
     @State var showAudioFileImporter = false
+    /// منتقي الملفات يُقدَّم من جذر التطبيق لا من داخل ورقة تبديل
+    /// الصوت؛ تقديم ورقة فوق ورقة كان يجعل الزر بلا أي أثر. إن فُتح
+    /// من الورقة أُغلقت أولاً ثم أُعيد فتحها بعد الاختيار أو الإلغاء.
+    @State var reopenAudioSwitchAfterFileImport = false
     @State var audioFileLinkText = ""
     @State var switchAudioLibraryId: UUID?
     @State var audioVoiceSearch = ""
@@ -175,6 +180,11 @@ struct ContentView: View {
         }
         .sheet(isPresented: $showAudioSwitch) {
             audioSwitchSheet
+        }
+        .fileImporter(isPresented: $showAudioFileImporter,
+                      allowedContentTypes: audioFileContentTypes,
+                      allowsMultipleSelection: false) { result in
+            handleAudioFileImportResult(result)
         }
         .fullScreenCover(isPresented: $showFullScreenPlayer) {
             ZStack(alignment: .topLeading) {
