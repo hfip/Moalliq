@@ -2,6 +2,38 @@ import SwiftUI
 import UIKit
 
 extension ContentView {
+    /// مباريات معروضة بعد الفلتر والبحث: افتراضياً جارية وقادمة اليوم
+    /// دون المنتهية، حتى لا يغرق المستخدم في دليل ضخم دفعة واحدة.
+    var filteredMatches: [MatchEvent] {
+        let now = Date()
+        let calendar = Calendar.current
+        let endOfToday = calendar.date(byAdding: .day, value: 1,
+                                       to: calendar.startOfDay(for: now)) ?? now
+        var result = engine.visibleMatches.filter { match in
+            switch matchFilter {
+            case .now:
+                return match.isLive(now: now)
+            case .today:
+                return !match.hasEnded(now: now) && match.start < endOfToday
+            case .upcoming:
+                return match.start > now
+                    && match.start < now.addingTimeInterval(6 * 60 * 60)
+            case .all:
+                return true
+            }
+        }
+        let query = matchSearch.trimmingCharacters(in: .whitespaces)
+        if !query.isEmpty {
+            result = result.filter { match in
+                match.title.localizedCaseInsensitiveContains(query)
+                    || match.entries.contains {
+                        $0.channel.name.localizedCaseInsensitiveContains(query)
+                    }
+            }
+        }
+        return result
+    }
+
     var matchesCard: some View {
         VStack(alignment: .leading, spacing: 12) {
             sectionTitle("مباريات اليوم")
@@ -31,6 +63,7 @@ extension ContentView {
                 Button {
                     if let source = engine.xtreamSources.first(where: { $0.id == engine.matchesSourceId })
                         ?? engine.xtreamSources.first {
+                        matchVisibleLimit = 20
                         engine.loadMatches(source: source)
                     }
                 } label: {
@@ -49,36 +82,71 @@ extension ContentView {
                 .buttonStyle(.borderedProminent)
                 .disabled(engine.isLoadingMatches)
 
-                Toggle("إظهار كل برامج اليوم، لا الرياضية فقط", isOn: $engine.showAllProgrammes)
-                    .font(.subheadline)
-                    .foregroundStyle(.white)
-
                 if let message = engine.matchesMessage {
                     Text(message)
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }
 
-                if !engine.matches.isEmpty, engine.visibleMatches.isEmpty {
-                    Text("لا أحداث رياضية مرجحة في دليل اليوم. فعّل «إظهار كل برامج اليوم» أو ابحث يدوياً في القنوات بالأسفل.")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                }
-
-                ForEach(Array(engine.visibleMatches.prefix(50))) { match in
-                    Button {
-                        engine.openMatch(match)
-                        matchAddSearch = ""
-                        matchPasteLink = ""
-                        showMatchDetail = true
-                    } label: {
-                        matchRow(match)
+                if !engine.matches.isEmpty {
+                    Picker("فلتر المباريات", selection: $matchFilter) {
+                        ForEach(MatchFilter.allCases) { filter in
+                            Text(filter.title).tag(filter)
+                        }
                     }
-                }
-                if engine.visibleMatches.count > 50 {
-                    Text("يظهر أول 50 حدثاً؛ الجارية الآن أولاً ثم الأقرب بدءاً.")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
+                    .pickerStyle(.segmented)
+                    .onChange(of: matchFilter) { _, _ in matchVisibleLimit = 20 }
+
+                    TextField("ابحث عن مباراة أو قناة ناقلة", text: $matchSearch)
+                        .textFieldStyle(.roundedBorder)
+                        .autocorrectionDisabled()
+                        .onChange(of: matchSearch) { _, _ in matchVisibleLimit = 20 }
+
+                    HStack(spacing: 8) {
+                        Text("\(filteredMatches.count) مباراة")
+                            .font(.subheadline.bold())
+                            .foregroundStyle(.white)
+                        Text(matchFilter == .all
+                             ? "كل الدليل بما فيه المنتهية"
+                             : "الجارية أولاً ثم الأقرب، والمنتهية مخفية")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        if engine.showAllProgrammes {
+                            StatusBadge(title: "كل البرامج", systemImage: "list.bullet",
+                                        color: MoalliqTheme.orange)
+                        }
+                    }
+
+                    if filteredMatches.isEmpty {
+                        Text(engine.visibleMatches.isEmpty
+                             ? "لا أحداث رياضية مرجحة في دليل اليوم. فعّل «إظهار كل برامج اليوم» من الإعدادات، أو ابحث يدوياً في تبويب القنوات."
+                             : "لا مباريات مطابقة لفلترك أو بحثك. جرّب «اليوم» أو «الكل».")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+
+                    ForEach(Array(filteredMatches.prefix(matchVisibleLimit))) { match in
+                        Button {
+                            engine.openMatch(match)
+                            matchAddSearch = ""
+                            matchPasteLink = ""
+                            showMatchDetail = true
+                        } label: {
+                            matchRow(match)
+                        }
+                    }
+
+                    if filteredMatches.count > matchVisibleLimit {
+                        Button {
+                            matchVisibleLimit += 20
+                        } label: {
+                            Label("عرض المزيد (يظهر \(min(matchVisibleLimit, filteredMatches.count)) من \(filteredMatches.count))",
+                                  systemImage: "chevron.down.circle")
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.bordered)
+                    }
                 }
             }
         }
@@ -94,29 +162,25 @@ extension ContentView {
                     Text(match.title)
                         .font(.subheadline.bold())
                         .foregroundStyle(.white)
-                        .lineLimit(2)
+                        .lineLimit(1)
                         .multilineTextAlignment(.leading)
                     if match.isLive() {
                         StatusBadge(title: "مباشر", systemImage: "dot.radiowaves.left.and.right",
                                     color: .red)
                     }
                 }
-                Text("\(matchStatusText(match)) · \(match.entries.count) قناة ناقلة")
+                Text("\(matchStatusText(match)) · \(match.entries.count) قناة\(match.languagesSummary.isEmpty ? "" : " · \(match.languagesSummary)")")
                     .font(.caption2)
                     .foregroundStyle(match.isLive() ? Color.red : Color.secondary)
-                if !match.languagesSummary.isEmpty {
-                    Text("الأصوات: \(match.languagesSummary) (تخمين من أسماء القنوات)")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                }
+                    .lineLimit(1)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             Image(systemName: "chevron.left")
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
-        .padding(10)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
         .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 10))
     }
 

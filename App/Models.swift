@@ -269,3 +269,84 @@ func guessChannelLanguage(name: String, group: String?) -> String {
     }
     return "غير معروف"
 }
+
+/// فلتر صفحة المباريات: الآن/اليوم/القادمة القريبة/الكل.
+enum MatchFilter: String, CaseIterable, Identifiable {
+    case now
+    case today
+    case upcoming
+    case all
+
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .now: return "الآن"
+        case .today: return "اليوم"
+        case .upcoming: return "القادمة"
+        case .all: return "الكل"
+        }
+    }
+}
+
+/// تطبيع نص لمطابقة الكلمات: حروف صغيرة وتوحيد أشكال عربية شائعة.
+func normalizedForMatch(_ text: String) -> String {
+    var value = text.lowercased()
+    let replacements: [(String, String)] = [
+        ("ة", "ه"), ("ى", "ي"), ("إ", "ا"), ("أ", "ا"), ("آ", "ا"),
+        ("ؤ", "و"), ("ئ", "ي"), ("ـ", ""), ("ً", ""), ("ٌ", ""),
+        ("ٍ", ""), ("َ", ""), ("ُ", ""), ("ِ", ""), ("ّ", ""), ("ْ", "")
+    ]
+    for (from, to) in replacements {
+        value = value.replacingOccurrences(of: from, with: to)
+    }
+    return value
+}
+
+/// هل القناة رياضية مرجحة من اسمها وتصنيفها؟ فلتر ذكي متحفظ:
+/// علامات رياضية معروفة وكلمات صريحة، دون كلمات عامة وحدها مثل
+/// beIN أو Sky أو Fox أو Arena حتى لا تدخل قنوات أفلام وأطفال خطأً.
+func isSportsChannel(name: String, group: String?) -> Bool {
+    let raw = normalizedForMatch(name + " " + (group ?? ""))
+    // عبارات وعلامات قوية تكفي وحدها.
+    let strongPhrases = [
+        "رياضه", "رياضيه", "رياضي", "سبورت", "كره قدم", "كرة قدم",
+        "الدوري", "مباريات", "ملاكمه", "مصارعه", "تنس", "جولف",
+        "الكاس", "alkass", "bein sport", "bein sports", "بين سبورت",
+        "ad sport", "ad sports", "abu dhabi sport", "dubai sport",
+        "sharjah sport", "oman sport", "jordan sport", "saudi sport",
+        "kuwait sport", "qatar sport", "bahrain sport",
+        "eurosport", "sky sport", "bt sport",
+        "fox sport", "nbc sport", "cbs sport", "espn", "dazn",
+        "premier sport", "setanta", "arena sport",
+        "sportsnet", "sports net", "bein premium", "football",
+        "soccer", "basketball", "tennis", "golf", "boxing",
+        "formula 1", "motogp", "moto gp", "champions league",
+        "premier league", "la liga", "serie a", "bundesliga",
+        "world cup", "كاس العالم", "دوري ابطال", "ابطال اوروبا"
+    ]
+    if strongPhrases.contains(where: { raw.contains($0) }) {
+        return true
+    }
+    // رموز قصيرة لا تُقبل إلا كلمة كاملة مستقلة.
+    let tokens = Set(raw.components(separatedBy: CharacterSet.alphanumerics.inverted)
+        .filter { !$0.isEmpty })
+    let strongTokens: Set<String> = [
+        "ssc", "nba", "nfl", "nhl", "mlb", "ufc", "wwe", "f1",
+        "tsn", "sport", "sports", "bein1", "bein2", "bein3", "bein4",
+        "bein5", "bein6", "bein7", "bein8", "bein9"
+    ]
+    if !tokens.isDisjoint(with: strongTokens) {
+        return true
+    }
+    // beIN مرقمة مثل "beIN 1" أو "beIN HD 2" قنوات رياضية غالباً،
+    // بينما beIN Movies/Kids/Series بلا رقم لا تدخل.
+    if tokens.contains("bein"),
+       tokens.contains(where: { !$0.isEmpty && $0.allSatisfy { $0.isNumber } }) {
+        let nonSports = ["movie", "movies", "film", "kids", "series",
+                         "drama", "افلام", "اطفال", "مسلسلات"]
+        if !nonSports.contains(where: { raw.contains($0) }) {
+            return true
+        }
+    }
+    return false
+}

@@ -1,5 +1,6 @@
 import AVFoundation
 import Foundation
+import UIKit
 
 /// حالة بث واحد (فيديو أو صوت) كما تظهر للمستخدم.
 enum StreamState: Equatable {
@@ -48,6 +49,15 @@ final class MatchEngine: ObservableObject {
             applyVolumes()
         }
     }
+    /// كتم صوت القناة الأصلي صراحة من صفحة المشغّل؛ يُحفظ ويُطبَّق فوراً.
+    @Published private(set) var isOriginalMuted = true {
+        didSet {
+            defaults.set(isOriginalMuted, forKey: Keys.originalMuted)
+            applyVolumes()
+        }
+    }
+    /// آخر مستوى غير صفري لاستعادته عند إلغاء الكتم.
+    private var lastOriginalVolume: Double = 0.35
     @Published var commentaryVolume: Double = 1 {
         didSet {
             defaults.set(commentaryVolume, forKey: Keys.commentaryVolume)
@@ -124,6 +134,23 @@ final class MatchEngine: ObservableObject {
 
     private var videoURL: URL?
     private var audioURL: URL?
+    /// سياق تحميل كل طرف: بدائل الرابط المرتبة واسم القناة، لإعادة
+    /// المحاولة والبدائل دون حفظ رابط يحتوي كلمة مرور في أي مكان دائم.
+    private struct LoadContext {
+        var candidates: [URL]
+        var index: Int = 0
+        var name: String
+        var generation: Int = 0
+    }
+    private var videoContext: LoadContext?
+    private var audioContext: LoadContext?
+    private var videoTimeoutTask: Task<Void, Never>?
+    private var audioTimeoutTask: Task<Void, Never>?
+    /// وصف محاولة التشغيل الجارية كما يظهر في المشغّل.
+    @Published private(set) var videoAttemptText: String?
+    @Published private(set) var audioAttemptText: String?
+    private var wasPlayingBeforeInterruption = false
+    private var enteredBackgroundWhilePlaying = false
     private var internalAudioGroup: AVMediaSelectionGroup?
     private var internalAudioOptions: [AVMediaSelectionOption] = []
     private var preferredInternalAudioLanguage: String?
@@ -157,6 +184,7 @@ final class MatchEngine: ObservableObject {
         static let originalVolume = "moalliq.originalVolume"
         static let commentaryVolume = "moalliq.commentaryVolume"
         static let showAllProgrammes = "moalliq.showAllProgrammes"
+        static let originalMuted = "moalliq.originalMuted"
     }
 
     // مفاتيح الحفظ التي تحتاجها امتدادات المحرك
@@ -207,7 +235,12 @@ final class MatchEngine: ObservableObject {
             ? 1
             : min(max(defaults.double(forKey: Keys.commentaryVolume), 0), 1)
         showAllProgrammes = defaults.bool(forKey: Keys.showAllProgrammes)
+        isOriginalMuted = defaults.object(forKey: Keys.originalMuted) == nil
+            ? originalVolume == 0
+            : defaults.bool(forKey: Keys.originalMuted)
+        if originalVolume > 0 { lastOriginalVolume = originalVolume }
         applyVolumes()
+        observeAudioSessionAndLifecycle()
         if autoRecheckEnabled {
             startAutoRecheck()
         }
@@ -276,8 +309,89 @@ final class MatchEngine: ObservableObject {
     var hasAnyStream: Bool { hasVideo || hasAudio }
 
     func applyVolumes() {
-        videoPlayer.volume = Float(min(max(useInternalAudio ? commentaryVolume : originalVolume, 0), 1))
+        let original = isOriginalMuted ? 0 : originalVolume
+        videoPlayer.volume = Float(min(max(useInternalAudio ? commentaryVolume : original, 0), 1))
         audioPlayer.volume = Float(min(max(commentaryVolume, 0), 1))
+    }
+
+    /// كتم/إلغاء كتم صوت القناة الأصلي من المشغّل، مع استعادة آخر مستوى.
+    func setOriginalMuted(_ muted: Bool) {
+        if muted {
+            if originalVolume > 0 { lastOriginalVolume = originalVolume }
+            isOriginalMuted = true
+        } else {
+            if originalVolume == 0 { originalVolume = lastOriginalVolume }
+            isOriginalMuted = false
+        }
+        applyVolumes()
+    }
+
+    /// تعيين مستوى صوت القناة من منزلق المشغّل/الإعدادات؛ رفع المستوى
+    /// فوق الصفر يلغي الكتم، وخفضه للصفر يفعّله.
+    func setOriginalVolume(_ value: Double) {
+        let clamped = min(max(value, 0), 1)
+        originalVolume = clamped
+        if clamped > 0 {
+            lastOriginalVolume = clamped
+            if isOriginalMuted { isOriginalMuted = false }
+        } else if !isOriginalMuted {
+            isOriginalMuted = true
+        }
+        applyVolumes()
+    }
+
+    // MARK: - الخلفية ومقاطعات الصوت
+
+    private func observeAudioSessionAndLifecycle() {
+        let center = NotificationCenter.default
+        notificationTokens.append(center.addObserver(
+            forName: AVAudioSession.interruptionNotification, object: nil, queue: .main
+        ) { [weak self] note in
+            let typeValue = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt
+            let optionsValue = note.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0
+            Task { @MainActor [weak self] in
+                guard let self, let typeValue,
+                      let type = AVAudioSession.InterruptionType(rawValue: typeValue) else { return }
+                switch type {
+                case .began:
+                    self.wasPlayingBeforeInterruption = self.isPlaying
+                    if self.isPlaying {
+                        self.videoPlayer.pause()
+                        self.audioPlayer.pause()
+                    }
+                case .ended:
+                    let shouldResume = AVAudioSession.InterruptionOptions(rawValue: optionsValue)
+                        .contains(.shouldResume)
+                    if shouldResume, self.wasPlayingBeforeInterruption, self.isPlaying {
+                        try? AVAudioSession.sharedInstance().setActive(true)
+                        self.statusMessage = "انتهت المقاطعة؛ أعيد المزامنة من البث المباشر."
+                        Task { await self.syncToLiveEdgeAndApplyOffset() }
+                    }
+                    self.wasPlayingBeforeInterruption = false
+                @unknown default:
+                    break
+                }
+            }
+        })
+        notificationTokens.append(center.addObserver(
+            forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.enteredBackgroundWhilePlaying = self?.isPlaying == true
+            }
+        })
+        notificationTokens.append(center.addObserver(
+            forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self, self.enteredBackgroundWhilePlaying else { return }
+                self.enteredBackgroundWhilePlaying = false
+                guard self.isPlaying, self.hasAnyStream else { return }
+                try? AVAudioSession.sharedInstance().setActive(true)
+                self.statusMessage = "عدت من الخلفية؛ أعيد المزامنة من البث المباشر."
+                Task { await self.syncToLiveEdgeAndApplyOffset() }
+            }
+        })
     }
 
     // MARK: - حالة الاتصالات ووضع الاتصال الواحد
@@ -441,38 +555,200 @@ final class MatchEngine: ObservableObject {
             useInternalAudio = false
         }
 
-        let item = AVPlayerItem(url: url)
+        // بدائل صيغة الرابط: بعض القنوات تعمل عند المزوّد ولا تعمل في
+        // AVPlayer بصيغة واحدة؛ نجرب .m3u8 ثم بلا امتداد ثم .ts عند الفشل.
+        let candidates = Self.streamCandidates(for: url)
+        let displayName = name ?? linkTitle(trimmed)
         switch kind {
         case .video:
-            closeStream(kind: .video)
-            videoURL = url
-            videoName = name ?? linkTitle(trimmed)
-            videoState = .loading
+            videoURL = candidates.first ?? url
+            videoName = displayName
+            videoContext = LoadContext(candidates: candidates, name: displayName)
             internalAudioTracks = []
             selectedInternalAudioTrackId = nil
             internalAudioGroup = nil
             internalAudioOptions = []
-            videoPlayer.replaceCurrentItem(with: item)
-            observe(item: item, kind: .video)
-            inspectInternalAudioTracks(for: item)
             if rememberLink { remember(link: trimmed, kind: .video) }
         case .audio:
-            closeStream(kind: .audio)
-            audioURL = url
-            audioName = name ?? linkTitle(trimmed)
-            audioState = .loading
-            audioPlayer.replaceCurrentItem(with: item)
-            observe(item: item, kind: .audio)
+            audioURL = candidates.first ?? url
+            audioName = displayName
+            audioContext = LoadContext(candidates: candidates, name: displayName)
             if rememberLink { remember(link: trimmed, kind: .audio) }
         }
+        startAttempt(kind: kind)
         applyVolumes()
+        return true
+    }
 
+    /// بدائل رابط بث مرتبة لAVPlayer. لقنوات Xtream/M3U بصيغة
+    /// /live/المستخدم/كلمة المرور/المعرف: .m3u8 أولاً (HLS، الأصلح
+    /// لAVPlayer)، ثم بلا امتداد، ثم .ts أخيراً (غالباً MPEG-TS خام لا
+    /// يدعمه AVPlayer، لكن بعض الخوادم ترد به HLS). الروابط الأخرى
+    /// بامتداد .ts/.m3u8 أو معرّف رقمي تحصل على البدائل نفسها، وغيرها
+    /// يبقى كما هو. الاستعلام يُحفظ كما هو.
+    static func streamCandidates(for url: URL) -> [URL] {
+        let ext = url.pathExtension.lowercased()
+        let last = url.deletingPathExtension().lastPathComponent
+        let isNumericId = !last.isEmpty && last.allSatisfy { $0.isNumber }
+        let isLivePath = url.path.contains("/live/")
+        guard ext == "m3u8" || ext == "ts" || (ext.isEmpty && (isNumericId || isLivePath)) else {
+            return [url]
+        }
+        func variant(_ newExtension: String?) -> URL? {
+            guard var components = URLComponents(url: url, resolvingAgainstBaseURL: false) else {
+                return nil
+            }
+            // percentEncodedPath حتى لا تُفكّ ترميزات اسم المستخدم وكلمة
+            // المرور في رابط Xtream أو تتضاعف عند بناء البديل.
+            var path = components.percentEncodedPath
+            if ext == "m3u8" || ext == "ts" {
+                path = String(path.dropLast(ext.count + 1))
+            }
+            if let newExtension {
+                path += "." + newExtension
+            }
+            components.percentEncodedPath = path
+            return components.url
+        }
+        var result: [URL] = []
+        for candidate in [variant("m3u8"), variant(nil), variant("ts")] {
+            if let candidate, !result.contains(candidate) {
+                result.append(candidate)
+            }
+        }
+        return result.isEmpty ? [url] : result
+    }
+
+    private func context(for kind: StreamKind) -> LoadContext? {
+        kind == .video ? videoContext : audioContext
+    }
+
+    private func setContext(_ context: LoadContext?, kind: StreamKind) {
+        if kind == .video { videoContext = context } else { audioContext = context }
+    }
+
+    private func setAttemptText(_ text: String?, kind: StreamKind) {
+        if kind == .video { videoAttemptText = text } else { audioAttemptText = text }
+    }
+
+    func attemptText(for kind: StreamKind) -> String? {
+        kind == .video ? videoAttemptText : audioAttemptText
+    }
+
+    /// عنصر مشغّل بترويسات مناسبة لبعض خوادم IPTV التي ترفض غياب
+    /// User-Agent. لا تُحفظ أي بيانات اعتماد خارج الرابط نفسه وقت التشغيل.
+    private func makeItem(url: URL) -> AVPlayerItem {
+        let asset = AVURLAsset(url: url, options: [
+            AVURLAssetHTTPHeaderFieldsKey: ["User-Agent": "Moalliq/3.1.0"],
+            AVURLAssetPreferPreciseDurationAndTimingKey: false
+        ])
+        let item = AVPlayerItem(asset: asset)
+        item.preferredForwardBufferDuration = 5
+        return item
+    }
+
+    /// بدء محاولة الصيغة الحالية بعد إغلاق أي محاولة سابقة تماماً، حتى
+    /// لا يتعدد الاتصال عند المزوّد أثناء تجربة البدائل.
+    private func startAttempt(kind: StreamKind) {
+        guard var context = context(for: kind),
+              context.candidates.indices.contains(context.index) else { return }
+        closeStream(kind: kind, keepState: true)
+        context.generation += 1
+        setContext(context, kind: kind)
+        let generation = context.generation
+        let url = context.candidates[context.index]
+        if kind == .video { videoURL = context.candidates.first } else { audioURL = context.candidates.first }
+        setState(.loading, kind: kind)
+        if context.candidates.count > 1 {
+            let format = url.pathExtension.isEmpty ? "بلا امتداد" : "." + url.pathExtension.lowercased()
+            setAttemptText("محاولة \(context.index + 1) من \(context.candidates.count): صيغة \(format)…", kind: kind)
+        } else {
+            setAttemptText(nil, kind: kind)
+        }
+        let item = makeItem(url: url)
+        player(for: kind).replaceCurrentItem(with: item)
+        observe(item: item, kind: kind)
+        if kind == .video {
+            inspectInternalAudioTracks(for: item)
+        }
+        applyVolumes()
+        scheduleAttemptTimeout(kind: kind, item: item, generation: generation)
         if isPlaying, waitingKind != kind, kind == .video || !useInternalAudio {
-            // بث جديد أثناء التشغيل: يبدأ من الحافة الحية، والإزاحة الحالية
-            // تبقى تقريبية حتى يضغط المستخدم «مزامنة من البث المباشر».
             player(for: kind).play()
         }
-        return true
+    }
+
+    /// مهلة محاولة واحدة: إن لم يجهز البث خلال 15 ثانية عُدّ فاشلاً
+    /// وانتقل للبديل التالي بدل التعليق الصامت.
+    private func scheduleAttemptTimeout(kind: StreamKind, item: AVPlayerItem, generation: Int) {
+        let task = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 15_000_000_000)
+            guard let self, !Task.isCancelled else { return }
+            guard self.player(for: kind).currentItem === item,
+                  self.context(for: kind)?.generation == generation,
+                  item.status != .readyToPlay else { return }
+            self.handleAttemptFailure(kind: kind, item: item, error: nil, timedOut: true)
+        }
+        if kind == .video {
+            videoTimeoutTask?.cancel()
+            videoTimeoutTask = task
+        } else {
+            audioTimeoutTask?.cancel()
+            audioTimeoutTask = task
+        }
+    }
+
+    private func cancelAttemptTimeout(kind: StreamKind) {
+        if kind == .video {
+            videoTimeoutTask?.cancel()
+            videoTimeoutTask = nil
+        } else {
+            audioTimeoutTask?.cancel()
+            audioTimeoutTask = nil
+        }
+    }
+
+    /// فشل محاولة: أغلقها أولاً، ثم جرّب البديل التالي مرة واحدة، أو
+    /// اعرض سبباً عربياً دقيقاً مع إمكانية إعادة المحاولة يدوياً.
+    private func handleAttemptFailure(kind: StreamKind, item: AVPlayerItem,
+                                      error: Error?, timedOut: Bool) {
+        guard player(for: kind).currentItem === item,
+              var context = context(for: kind) else { return }
+        cancelAttemptTimeout(kind: kind)
+        if context.index + 1 < context.candidates.count {
+            context.index += 1
+            setContext(context, kind: kind)
+            statusMessage = kind == .video
+                ? "لم تعمل صيغة قناة الفيديو الأولى؛ أجرّب صيغة بديلة…"
+                : "لم تعمل صيغة صوت التعليق الأولى؛ أجرّب صيغة بديلة…"
+            startAttempt(kind: kind)
+            return
+        }
+        closeStream(kind: kind, keepState: true)
+        setAttemptText(nil, kind: kind)
+        setState(.failed(failureText(for: kind, error: error, timedOut: timedOut,
+                                     attempts: context.candidates.count)), kind: kind)
+    }
+
+    /// إعادة محاولة يدوية من أول صيغة، بعد إغلاق أي بث حالي.
+    func retryStream(kind: StreamKind) {
+        guard var context = context(for: kind), !context.candidates.isEmpty else {
+            statusMessage = "لا قناة محمّلة لإعادة محاولتها بعد."
+            return
+        }
+        context.index = 0
+        setContext(context, kind: kind)
+        statusMessage = nil
+        if kind == .audio { useInternalAudio = false }
+        startAttempt(kind: kind)
+        if !isPlaying {
+            // إعادة المحاولة تعني نية تشغيل هذا الطرف على الأقل.
+            player(for: kind).play()
+        }
+    }
+
+    func canRetry(kind: StreamKind) -> Bool {
+        context(for: kind)?.candidates.isEmpty == false
     }
 
     private func player(for kind: StreamKind) -> AVPlayer {
@@ -481,7 +757,8 @@ final class MatchEngine: ObservableObject {
 
     /// إغلاق بث فوراً وإلغاء تحميله حتى لا يبقى اتصال معلّق عند المزوّد.
     /// الرابط والاختيار يبقيان لإعادة التشغيل لاحقاً.
-    func closeStream(kind: StreamKind) {
+    func closeStream(kind: StreamKind, keepState: Bool = false) {
+        cancelAttemptTimeout(kind: kind)
         let player = player(for: kind)
         player.pause()
         player.replaceCurrentItem(with: nil)
@@ -489,28 +766,26 @@ final class MatchEngine: ObservableObject {
         case .video:
             videoStatusObservation?.invalidate()
             videoStatusObservation = nil
-            if videoURL != nil { videoState = .idle }
+            if videoURL != nil, !keepState { videoState = .idle }
         case .audio:
             audioStatusObservation?.invalidate()
             audioStatusObservation = nil
-            if audioURL != nil { audioState = .idle }
+            if audioURL != nil, !keepState { audioState = .idle }
         }
     }
 
     /// إعادة إنشاء عناصر المشغّلين بعد إغلاقهما عند الإيقاف.
     private func ensureLoadedItems() {
-        if let videoURL, videoPlayer.currentItem == nil {
-            let item = AVPlayerItem(url: videoURL)
-            videoState = .loading
-            videoPlayer.replaceCurrentItem(with: item)
-            observe(item: item, kind: .video)
-            inspectInternalAudioTracks(for: item)
+        // إعادة التحميل بعد إيقاف تبدأ من أول صيغة مرشحة من جديد.
+        if videoPlayer.currentItem == nil, var context = videoContext {
+            context.index = 0
+            videoContext = context
+            startAttempt(kind: .video)
         }
-        if !useInternalAudio, let audioURL, audioPlayer.currentItem == nil {
-            let item = AVPlayerItem(url: audioURL)
-            audioState = .loading
-            audioPlayer.replaceCurrentItem(with: item)
-            observe(item: item, kind: .audio)
+        if !useInternalAudio, audioPlayer.currentItem == nil, var context = audioContext {
+            context.index = 0
+            audioContext = context
+            startAttempt(kind: .audio)
         }
         applyVolumes()
     }
@@ -632,12 +907,15 @@ final class MatchEngine: ObservableObject {
                 guard self.player(for: kind).currentItem === observedItem else { return }
                 switch status {
                 case .readyToPlay:
+                    self.cancelAttemptTimeout(kind: kind)
+                    self.setAttemptText(nil, kind: kind)
                     self.setState(.ready, kind: kind)
                     if self.isPlaying, self.waitingKind != kind {
                         self.player(for: kind).play()
                     }
                 case .failed:
-                    self.setState(.failed(self.failureText(for: kind)), kind: kind)
+                    self.handleAttemptFailure(kind: kind, item: observedItem,
+                                              error: observedItem.error, timedOut: false)
                 default:
                     break
                 }
@@ -659,7 +937,8 @@ final class MatchEngine: ObservableObject {
         ) { [weak self] _ in
             Task { @MainActor [weak self] in
                 guard let self, self.player(for: kind).currentItem === item else { return }
-                self.setState(.failed(self.failureText(for: kind)), kind: kind)
+                self.handleAttemptFailure(kind: kind, item: item,
+                                          error: item.error, timedOut: false)
             }
         }
         notificationTokens.append(token)
@@ -675,13 +954,29 @@ final class MatchEngine: ObservableObject {
         }
     }
 
-    private func failureText(for kind: StreamKind) -> String {
-        switch kind {
-        case .video:
-            return "تعذّر تشغيل قناة الفيديو. تأكد أن الرابط بث مباشر يعمل (m3u8) وأنه لا يحتاج تسجيل دخول."
-        case .audio:
-            return "تعذّر تشغيل صوت التعليق. تأكد أن رابط الصوت بث مباشر يعمل ولا يحتاج تسجيل دخول."
+    /// سبب فشل عربي دقيق قدر ما يسمح به خطأ AVPlayer، دون ادعاء يقين.
+    /// حدّ صادق: AVPlayer يدعم HLS أساساً؛ قناة بصيغة MPEG-TS خام أو
+    /// ترميز غير مدعوم قد تعمل في مشغّلات أخرى ولا تعمل هنا مهما جرّبنا.
+    private func failureText(for kind: StreamKind, error: Error?,
+                             timedOut: Bool, attempts: Int) -> String {
+        let subject = kind == .video ? "قناة الفيديو" : "صوت التعليق"
+        let tried = attempts > 1 ? " جرّبت \(attempts) صيغ للرابط." : ""
+        if timedOut {
+            return "تعذّر تشغيل \(subject): لم يرد البث خلال المهلة.\(tried) السبب المحتمل: خادم بطيء أو رابط لا يصل أو حد اتصالات مستهلك. اضغط «إعادة المحاولة» أو جرّب قناة أخرى."
         }
+        let nsError = error as NSError?
+        let underlying = nsError?.userInfo[NSUnderlyingErrorKey] as? NSError
+        let codes = [nsError?.code, underlying?.code].compactMap { $0 }
+        if codes.contains(where: { [-1009, -1005].contains($0) }) {
+            return "تعذّر تشغيل \(subject): لا اتصال بالشبكة أو انقطع.\(tried) تأكد من اتصالك ثم أعد المحاولة."
+        }
+        if codes.contains(where: { [-1003, -1004, -1001].contains($0) }) {
+            return "تعذّر تشغيل \(subject): تعذّر الوصول إلى خادم القناة.\(tried) قد يكون الخادم متوقفاً أو الرابط قديماً أو الاتصال محجوباً."
+        }
+        if codes.contains(where: { [-1011, -1100, -11828].contains($0) }) {
+            return "تعذّر تشغيل \(subject): الخادم رفض الرابط أو لم يجده.\(tried) قد تكون بيانات الاشتراك أو حد الاتصالات أو انتهاء الرابط هو السبب."
+        }
+        return "تعذّر تشغيل \(subject).\(tried) السبب المحتمل: صيغة بث لا يدعمها مشغّل iOS (يدعم HLS/m3u8 أساساً، وبعض القنوات MPEG-TS خام تعمل في مشغّلات أخرى ولا تعمل هنا)، أو رابط يحتاج تسجيل دخول. جرّب «إعادة المحاولة» أو قناة بديلة."
     }
 
     // MARK: - التشغيل الموحّد والمزامنة

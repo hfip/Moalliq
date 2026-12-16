@@ -10,7 +10,7 @@ enum AppTab: Hashable {
     case settings
 }
 
-/// جذر واجهة «معلّق» 3.0.0: تطبيق IPTV مباريات بدوك سفلي من خمسة
+/// جذر واجهة «معلّق» 3.1.0: تطبيق IPTV مباريات بدوك سفلي من خمسة
 /// تبويبات، كل صفحة لغرضها، بدل الصفحة الواحدة المكدّسة سابقاً.
 /// كل الروابط والمصادر يدخلها المستخدم بنفسه؛ لا قنوات مدمجة.
 struct ContentView: View {
@@ -34,6 +34,16 @@ struct ContentView: View {
     @State var selectedSourceId: UUID?
     @State var channelTab = 0
     @State var categoryFilter: String?
+    @State var sportsOnly = false
+
+    // تبسيط دليل المباريات: بحث وفلتر وعرض تدريجي
+    @State var matchSearch = ""
+    @State var matchFilter: MatchFilter = .today
+    @State var matchVisibleLimit = 20
+
+    // الشاشة الكاملة وصورة داخل صورة على المشغّل نفسه
+    @State var showFullScreenPlayer = false
+    @StateObject var pictureInPicture = PictureInPictureManager()
 
     // مباريات اليوم وتبديل الصوت السريع
     @State var showMatchDetail = false
@@ -85,6 +95,7 @@ struct ContentView: View {
                 }
                 playerCard
                 controlsCard
+                originalAudioCard
                 connectionCard
                 syncCard
                 streamCard(kind: .video)
@@ -129,6 +140,27 @@ struct ContentView: View {
         }
         .sheet(isPresented: $showAudioSwitch) {
             audioSwitchSheet
+        }
+        .fullScreenCover(isPresented: $showFullScreenPlayer) {
+            ZStack(alignment: .topLeading) {
+                Color.black.ignoresSafeArea()
+                FullScreenPlayerView(player: engine.videoPlayer)
+                    .ignoresSafeArea()
+                Button {
+                    showFullScreenPlayer = false
+                } label: {
+                    Label("إغلاق", systemImage: "xmark.circle.fill")
+                        .font(.headline)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 8)
+                        .background(Color.black.opacity(0.55), in: Capsule())
+                        .foregroundStyle(.white)
+                }
+                .padding(16)
+            }
+            .environment(\.layoutDirection, .rightToLeft)
+            .onAppear { requestInterfaceOrientation(.landscape) }
+            .onDisappear { requestInterfaceOrientation(.portrait) }
         }
         .confirmationDialog(
             "تحذير: حد الاتصالات واحد",

@@ -212,8 +212,11 @@ extension ContentView {
             Divider().overlay(Color.white.opacity(0.12))
 
             volumeSettingRow(title: "مستوى صوت القناة الافتراضي",
-                             value: $engine.originalVolume,
-                             note: "صوت القناة الأصلي؛ صفر يعني مكتوماً لتسمع التعليق العربي وحده.")
+                             value: Binding(
+                                 get: { engine.isOriginalMuted ? 0 : engine.originalVolume },
+                                 set: { engine.setOriginalVolume($0) }
+                             ),
+                             note: "صوت القناة الأصلي؛ صفر يعني مكتوماً. التحكم الأساسي في بطاقة «صوت القناة الأصلي» بصفحة المشغّل.")
             volumeSettingRow(title: "مستوى صوت التعليق الافتراضي",
                              value: $engine.commentaryVolume,
                              note: "مستوى صوت التعليق العربي والمسار الصوتي الداخلي.")
@@ -331,7 +334,7 @@ extension ContentView {
         switch (version, build) {
         case let (version?, build?): return "\(version) (\(build))"
         case let (version?, nil): return version
-        default: return "3.0.0"
+        default: return "3.1.0"
         }
     }
 }

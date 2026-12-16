@@ -8,7 +8,7 @@
 
 **Watch the match with the channel's picture and Arabic commentary audio, in sync.**
 
-الإصدار 3.0.0 · آيفون · iOS 18 فأحدث
+الإصدار 3.1.0 · آيفون · iOS 18 فأحدث
 
 > [!WARNING]
 > **هذا المشروع قيد التطوير.** المزايا والواجهة قد تتغير، وبعض الخصائص لم تُختبر بعد على جميع المزوّدين والأجهزة. استخدمه على مسؤوليتك، وشارك ملاحظاتك لتحسينه.
@@ -47,6 +47,12 @@
 - حفظ «إعداد مباراة» باسم يضم رابطي الفيديو والصوت وإزاحة المزامنة، واستعادته بضغطة واحدة. كل الحفظ محلي على الجهاز فقط.
 - **واجهة احترافية بدوك سفلي** من خمسة تبويبات عربية RTL داكنة بهوية ألوان الأيقونة: «المباريات» لمباريات اليوم، «القنوات» لمتصفح القنوات والبحث والتصنيفات والمفضلة والمؤخراً، «المشغّل» للفيديو والمزامنة وتبديل الصوت والروابط المباشرة، «المدمجة» للقنوات المدمجة المحفوظة، و«الإعدادات» للمصادر والاشتراكات والتشغيل والبيانات وحول التطبيق. اختيار قناة أو مباراة أو قناة مدمجة ينقلك للمشغّل، وشارة «مباشر» على تبويب المشغّل أثناء اللعب.
 - **إعدادات عاملة محفوظة:** وضع الاتصال الواحد، إعادة فحص المزامنة التلقائية، إظهار كل برامج اليوم، ومستويا صوت القناة والتعليق الافتراضيان، مع مسح آخر الروابط والمفضلة والمؤخراً وحذف القنوات المدمجة بتأكيد.
+- **شاشة كاملة وصورة داخل صورة PiP:** زر توسيع واضح على الفيديو وفي بطاقة التحكم يفتح الفيديو ملء الشاشة أفقياً على المشغّل نفسه دون إعادة تحميل أو قطع البث، مع زر إغلاق، وزر PiP عند دعم الجهاز والبث.
+- **صوت القناة الأصلي في المشغّل:** بطاقة بارزة في صفحة المشغّل فيها زر كتم/إلغاء كتم واضح ومنزلق مستوى يطبق فوراً ويُحفظ، لا في الإعدادات فقط.
+- **محاولات صيغ بديلة للقنوات:** إن لم تعمل قناة بصيغة رابطها الأولى جرّب التطبيق تلقائياً بدائل مرتبة (.m3u8 ثم بلا امتداد ثم .ts لقنوات Xtream/M3U) مع إغلاق المحاولة الفاشلة قبل البديل حتى لا يتعدد الاتصال، ومهلة 15 ثانية لكل محاولة، وترويسة User-Agent، ورسالة سبب عربية وزر إعادة محاولة عند الفشل النهائي. بصدق: مشغّل iOS يدعم HLS أساساً، وقناة MPEG-TS خام أو ترميز غير مدعوم قد تعمل في مشغّلات أخرى ولا تعمل هنا.
+- **دليل مباريات مبسط:** افتراضياً الجارية والقادمة اليوم فقط دون المنتهية، ببطاقات مدمجة وبحث وفلتر (الآن/اليوم/القادمة/الكل) وعدّاد وعرض المزيد تدريجياً بدل قائمة ضخمة؛ وإظهار كل برامج اليوم يبقى من الإعدادات.
+- **فلتر القنوات الرياضية:** قسم بارز في صفحة القنوات يستخرج القنوات الرياضية من أسمائها وتصنيفاتها (رياضة/سبورت وbeIN Sports وSSC وAD Sports والكأس ودبي/أبوظبي/الشارقة/عمان الرياضية وFootball وF1 وTennis وNBA وUFC وغيرها) بعدّاد، ويعمل مع البحث والتصنيفات والمفضلة والمؤخراً، بتحفظ ضد الإيجابيات الخاطئة.
+- **العودة من الخلفية والمقاطعات:** عند العودة من الخلفية أثناء التشغيل تُعاد المزامنة من البث المباشر، وبعد مقاطعة صوت (كمكالمة) يُستأنف التشغيل والمزامنة إن سمح النظام.
 
 ### طريقة الاستخدام
 
@@ -108,6 +114,12 @@ Moalliq is an iPhone match player that syncs a live video channel (m3u8) with a 
 - Save a named "match setup" holding both links and the sync offset, restored in one tap. All storage is local to the device.
 - **Professional bottom-dock interface** with five dark Arabic RTL tabs in the icon's colors: Matches (today's matches), Channels (browser, search, categories, favorites, recents), Player (video, sync, quick audio switch, direct links), Merged (saved merged channels), and Settings (sources/subscriptions, playback, data, about). Picking a channel, match, or merged channel takes you to the Player, which shows a live badge while playing.
 - **Working saved settings:** single-connection mode, automatic sync recheck, show-all-programmes, and default original/commentary volume levels, plus confirmed clearing of recent links, favorites/recents, and merged channels.
+- **Full screen and Picture in Picture:** a clear expand button on the video and in the controls opens the video full-screen landscape on the same player without reloading or cutting the stream, with a close button, plus a PiP button when device and stream support it.
+- **Original channel sound in the Player:** a prominent card on the Player page with a clear mute/unmute button and level slider that applies immediately and is saved, not only in Settings.
+- **Alternative stream-format attempts:** if a channel fails in its first URL format, the app automatically tries ordered alternatives (.m3u8, then no extension, then .ts for Xtream/M3U channels), closing the failed attempt before the next so connections never multiply, with a 15-second timeout per attempt, a User-Agent header, an Arabic reason message, and a retry button on final failure. Honestly: the iOS player chiefly supports HLS, and a raw MPEG-TS channel or unsupported codec may work in other players and not here.
+- **Simplified matches guide:** by default only live and upcoming matches today, finished ones hidden, with compact cards, search, a Now/Today/Upcoming/All filter, a counter, and progressive Show More instead of a huge list; show-all-programmes remains in Settings.
+- **Sports channels filter:** a prominent section on the Channels page extracting sports channels from names and categories (Arabic sports words, beIN Sports, SSC, AD Sports, Alkass, Dubai/Abu Dhabi/Sharjah/Oman Sports, Football, F1, Tennis, NBA, UFC, and more) with a counter, working with search, categories, favorites, and recents, conservatively avoiding false positives.
+- **Background return and interruptions:** returning from the background while playing resyncs from the live edge, and after an audio interruption (such as a call) playback and sync resume when the system allows.
 
 ### How to use
 

@@ -9,8 +9,41 @@ extension ContentView {
                 RoundedRectangle(cornerRadius: 14)
                     .fill(Color.white.opacity(0.06))
                 if engine.hasVideo {
-                    VideoPlayer(player: engine.videoPlayer)
-                        .clipShape(RoundedRectangle(cornerRadius: 14))
+                    VideoSurfaceView(player: engine.videoPlayer,
+                                     isActive: !showFullScreenPlayer) { layer in
+                        pictureInPicture.configure(layer: layer)
+                    }
+                    .clipShape(RoundedRectangle(cornerRadius: 14))
+                    VStack {
+                        Spacer()
+                        HStack(spacing: 8) {
+                            Spacer()
+                            if pictureInPicture.isPossible || pictureInPicture.isActive {
+                                Button {
+                                    pictureInPicture.toggle()
+                                } label: {
+                                    Image(systemName: pictureInPicture.isActive
+                                          ? "pip.exit" : "pip.enter")
+                                        .font(.headline)
+                                        .padding(10)
+                                        .background(Color.black.opacity(0.55), in: Circle())
+                                        .foregroundStyle(.white)
+                                }
+                                .accessibilityLabel("صورة داخل صورة")
+                            }
+                            Button {
+                                showFullScreenPlayer = true
+                            } label: {
+                                Image(systemName: "arrow.up.left.and.arrow.down.right")
+                                    .font(.headline)
+                                    .padding(10)
+                                    .background(Color.black.opacity(0.55), in: Circle())
+                                    .foregroundStyle(.white)
+                            }
+                            .accessibilityLabel("شاشة كاملة")
+                        }
+                    }
+                    .padding(10)
                 } else {
                     VStack(spacing: 8) {
                         Image(systemName: "sportscourt")
@@ -54,6 +87,28 @@ extension ContentView {
                 .disabled(!engine.hasAnyStream)
             }
 
+            HStack(spacing: 8) {
+                Button {
+                    showFullScreenPlayer = true
+                } label: {
+                    Label("شاشة كاملة", systemImage: "arrow.up.left.and.arrow.down.right")
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(!engine.hasVideo)
+
+                Button {
+                    pictureInPicture.toggle()
+                } label: {
+                    Label(pictureInPicture.isActive ? "إنهاء PiP" : "صورة داخل صورة",
+                          systemImage: pictureInPicture.isActive ? "pip.exit" : "pip.enter")
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.bordered)
+                .disabled(!engine.hasVideo
+                          || (!pictureInPicture.isPossible && !pictureInPicture.isActive))
+            }
+
             Button {
                 showAudioSwitch = true
             } label: {
@@ -62,6 +117,9 @@ extension ContentView {
             }
             .buttonStyle(.bordered)
             .disabled(!engine.hasVideo)
+
+            streamAttemptRow(kind: .video)
+            streamAttemptRow(kind: .audio)
 
             if let remaining = engine.waitRemaining {
                 HStack(spacing: 8) {
@@ -79,6 +137,73 @@ extension ContentView {
             }
         }
         .cardStyle()
+    }
+
+    /// صوت القناة الأصلي في صفحة المشغّل نفسها: كتم واضح ومنزلق مستوى،
+    /// يطبق فوراً ويُحفظ، لا في الإعدادات فقط.
+    var originalAudioCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            sectionTitle("صوت القناة الأصلي")
+
+            HStack(spacing: 12) {
+                Button {
+                    engine.setOriginalMuted(!engine.isOriginalMuted)
+                } label: {
+                    Label(engine.isOriginalMuted ? "الصوت الأصلي مكتوم" : "كتم الصوت الأصلي",
+                          systemImage: engine.isOriginalMuted
+                              ? "speaker.slash.fill" : "speaker.wave.2.fill")
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(engine.isOriginalMuted ? .gray : MoalliqTheme.pink)
+
+                Text(engine.isOriginalMuted
+                     ? "مكتوم"
+                     : "\(Int(engine.originalVolume * 100))٪")
+                    .font(.headline)
+                    .foregroundStyle(engine.isOriginalMuted ? .secondary : .white)
+                    .frame(minWidth: 52)
+            }
+
+            Slider(
+                value: Binding(
+                    get: { engine.isOriginalMuted ? 0 : engine.originalVolume },
+                    set: { engine.setOriginalVolume($0) }
+                ),
+                in: 0...1
+            )
+
+            Text(engine.useInternalAudio
+                 ? "الصوت الداخلي مفعّل: مستوى الصوت يتبع منزلق التعليق، وكتم الأصلي هنا لا يؤثر فيه."
+                 : "افتراضياً مكتوم حتى تسمع التعليق العربي وحده؛ ارفع المنزلق إن أردت أجواء الملعب بخلفية خفيفة. يُحفظ اختيارك فوراً.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+        .cardStyle()
+    }
+
+    /// محاولة صيغة جارية أو فشل نهائي مع زر إعادة محاولة.
+    @ViewBuilder
+    func streamAttemptRow(kind: StreamKind) -> some View {
+        let state = kind == .video ? engine.videoState : engine.audioState
+        if let attempt = engine.attemptText(for: kind), state == .loading {
+            HStack(spacing: 8) {
+                ProgressView()
+                Text("\(kind == .video ? "الفيديو" : "التعليق"): \(attempt)")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        if case .failed = state, engine.canRetry(kind: kind) {
+            Button {
+                engine.retryStream(kind: kind)
+            } label: {
+                Label(kind == .video ? "إعادة محاولة قناة الفيديو" : "إعادة محاولة صوت التعليق",
+                      systemImage: "arrow.clockwise")
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.bordered)
+        }
     }
 
     var connectionCard: some View {
@@ -200,7 +325,13 @@ extension ContentView {
             }
             .buttonStyle(.bordered)
 
-            volumeRow(kind: kind)
+            if kind == .video {
+                Text("كتم صوت القناة الأصلي ومستواه في بطاقة «صوت القناة الأصلي» أعلى صفحة المشغّل.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            } else {
+                volumeRow(kind: kind)
+            }
             recentsList(kind: kind)
         }
         .cardStyle()

@@ -9,9 +9,19 @@ extension ContentView {
         return engine.sources.first
     }
 
-    var browsedChannels: [SourceChannel] {
+    /// عدد القنوات الرياضية المستخرجة من أسماء قنوات المصدر وتصنيفاتها.
+    var sportsChannelCount: Int {
+        guard let source = selectedSource,
+              let channels = engine.channelsBySource[source.id] else { return 0 }
+        return channels.filter { isSportsChannel(name: $0.name, group: $0.group) }.count
+    }
+
+    var filteredChannels: [SourceChannel] {
         guard let source = selectedSource else { return [] }
         var all = engine.channelsBySource[source.id] ?? []
+        if sportsOnly {
+            all = all.filter { isSportsChannel(name: $0.name, group: $0.group) }
+        }
         if let categoryFilter {
             all = all.filter { $0.group == categoryFilter }
         }
@@ -22,7 +32,11 @@ extension ContentView {
                     || ($0.group?.localizedCaseInsensitiveContains(query) ?? false)
             }
         }
-        return Array(all.prefix(200))
+        return all
+    }
+
+    var browsedChannels: [SourceChannel] {
+        Array(filteredChannels.prefix(200))
     }
 
     var channelsCard: some View {
@@ -68,6 +82,36 @@ extension ContentView {
                 }
                 .pickerStyle(.segmented)
 
+                Button {
+                    sportsOnly.toggle()
+                } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: sportsOnly ? "checkmark.circle.fill" : "sportscourt")
+                        Text("القنوات الرياضية")
+                            .font(.subheadline.bold())
+                        Text("\(sportsChannelCount) قناة")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        Text(sportsOnly ? "مفعّل" : "استخراج من الأسماء")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(10)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(sportsOnly
+                                ? MoalliqTheme.pink.opacity(0.18)
+                                : Color.white.opacity(0.05),
+                                in: RoundedRectangle(cornerRadius: 12))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 12)
+                            .stroke(sportsOnly ? MoalliqTheme.pink : Color.white.opacity(0.09),
+                                    lineWidth: 1)
+                    )
+                    .foregroundStyle(.white)
+                }
+                .disabled(selectedSource.flatMap { engine.channelsBySource[$0.id] } == nil)
+
                 if channelTab == 0 {
                     if let source = selectedSource,
                        let categories = engine.categoriesBySource[source.id],
@@ -104,23 +148,35 @@ extension ContentView {
                         .buttonStyle(.bordered)
                         .disabled(engine.loadingSourceId != nil)
                     } else if browsedChannels.isEmpty {
-                        Text("لا قنوات مطابقة لبحثك أو تصنيفك.")
+                        Text(sportsOnly
+                             ? "لا قنوات رياضية مطابقة؛ قد لا تحمل أسماء قنوات مصدرك علامات رياضية واضحة. أوقف فلتر «القنوات الرياضية» أو ابحث يدوياً."
+                             : "لا قنوات مطابقة لبحثك أو تصنيفك.")
                             .font(.footnote)
                             .foregroundStyle(.secondary)
                     } else {
+                        Text("\(filteredChannels.count) قناة مطابقة\(sportsOnly ? " رياضية" : "")")
+                            .font(.caption.bold())
+                            .foregroundStyle(.secondary)
                         ForEach(browsedChannels) { channel in
                             channelRow(channel)
                         }
-                        Text("يظهر أول 200 قناة مطابقة؛ ضيّق البحث أو التصنيف للوصول لبقيتها.")
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
+                        if filteredChannels.count > browsedChannels.count {
+                            Text("يظهر أول \(browsedChannels.count) من \(filteredChannels.count) قناة مطابقة؛ ضيّق البحث أو التصنيف للوصول لبقيتها.")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
                     }
                 } else {
-                    let saved = channelTab == 1 ? engine.favoriteChannels : engine.recentChannels
+                    let allSaved = channelTab == 1 ? engine.favoriteChannels : engine.recentChannels
+                    let saved = sportsOnly
+                        ? allSaved.filter { isSportsChannel(name: $0.name, group: $0.group) }
+                        : allSaved
                     if saved.isEmpty {
-                        Text(channelTab == 1
-                             ? "لا قنوات مفضلة بعد؛ اضغط نجمة أي قناة لإضافتها."
-                             : "لا قنوات حديثة بعد؛ اختر قناة وستظهر هنا.")
+                        Text(sportsOnly && !allSaved.isEmpty
+                             ? "لا قنوات رياضية في هذه القائمة. أوقف فلتر «القنوات الرياضية» لعرض الكل."
+                             : (channelTab == 1
+                                ? "لا قنوات مفضلة بعد؛ اضغط نجمة أي قناة لإضافتها."
+                                : "لا قنوات حديثة بعد؛ اختر قناة وستظهر هنا."))
                             .font(.footnote)
                             .foregroundStyle(.secondary)
                     } else {
@@ -147,11 +203,17 @@ extension ContentView {
                     .font(.subheadline)
                     .foregroundStyle(.white)
                     .lineLimit(1)
-                if let group = channel.group {
-                    Text(group)
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
+                HStack(spacing: 6) {
+                    if let group = channel.group {
+                        Text(group)
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                    if isSportsChannel(name: channel.name, group: channel.group) {
+                        StatusBadge(title: "رياضية", systemImage: "sportscourt",
+                                    color: MoalliqTheme.orange)
+                    }
                 }
                 if isVideo || isAudio {
                     Text(isVideo && isAudio ? "مختارة للصورة والصوت" : (isVideo ? "مختارة للصورة" : "مختارة للصوت"))
