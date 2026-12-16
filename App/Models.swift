@@ -1,67 +1,61 @@
 import Foundation
 
-struct SubtitleCue: Identifiable, Equatable {
-    let id: Int
-    let start: Double
-    let end: Double
-    let text: String
-    var translatedText: String?
-
-    var duration: Double { max(end - start, 0.1) }
-}
-
-enum SubtitleLanguage: String, CaseIterable, Identifiable {
-    case english
-    case arabic
+/// نوع البث الذي يتعامل معه التطبيق: قناة فيديو أو صوت تعليق.
+enum StreamKind: String, CaseIterable, Identifiable {
+    case video
+    case audio
 
     var id: String { rawValue }
 
     var title: String {
         switch self {
-        case .english: return "إنجليزي — يُترجم"
-        case .arabic: return "عربي — يُنطق مباشرة"
+        case .video: return "قنوات فيديو"
+        case .audio: return "قنوات صوت"
         }
     }
 }
 
-func formatTime(_ seconds: Double) -> String {
-    guard seconds.isFinite, seconds >= 0 else { return "0:00" }
-    let total = Int(seconds.rounded())
-    let h = total / 3600
-    let m = (total % 3600) / 60
-    let s = total % 60
-    if h > 0 {
-        return String(format: "%d:%02d:%02d", h, m, s)
-    }
-    return String(format: "%d:%02d", m, s)
+/// قناة واحدة من قائمة M3U يدخلها المستخدم.
+struct Channel: Identifiable, Equatable {
+    let name: String
+    let group: String?
+    let url: String
+
+    var id: String { url + "|" + name }
 }
 
-let demoSRT = """
-1
-00:00:01,000 --> 00:00:03,500
-Welcome to Sawtna, your Arabic voice for movies.
+/// إعداد مباراة محفوظ محلياً: رابطا الفيديو والصوت وإزاحة المزامنة.
+struct MatchSetup: Identifiable, Codable, Equatable {
+    var id: UUID
+    var name: String
+    var videoURL: String
+    var audioURL: String
+    var offsetSeconds: Double
 
-2
-00:00:04,000 --> 00:00:06,500
-Pick any film you love and add its subtitle file.
+    init(id: UUID = UUID(), name: String, videoURL: String, audioURL: String, offsetSeconds: Double) {
+        self.id = id
+        self.name = name
+        self.videoURL = videoURL
+        self.audioURL = audioURL
+        self.offsetSeconds = offsetSeconds
+    }
+}
 
-3
-00:00:07,000 --> 00:00:09,500
-I will translate every line and read it in Arabic.
+/// وصف عربي واضح لإزاحة المزامنة.
+/// القيمة الموجبة تعني أن صوت التعليق متأخر عن الصورة، والسالبة تعني أنه متقدم عليها.
+func offsetDescription(_ seconds: Double) -> String {
+    let value = Int(seconds.rounded())
+    if value == 0 { return "الصوت والصورة متطابقان" }
+    if value > 0 { return "صوت التعليق متأخر عن الصورة \(value) ثانية" }
+    return "صوت التعليق متقدم على الصورة \(-value) ثانية"
+}
 
-4
-00:00:10,000 --> 00:00:12,500
-The original sound stays low in the background.
-
-5
-00:00:13,000 --> 00:00:15,500
-You can change my speed and pitch in the settings.
-
-6
-00:00:16,000 --> 00:00:18,500
-Pause the movie and I will pause with it.
-
-7
-00:00:19,000 --> 00:00:22,000
-Now choose a video and enjoy the show.
-"""
+/// عنوان قصير مقروء لرابط بث، لعرضه في قوائم آخر الروابط.
+func linkTitle(_ link: String) -> String {
+    guard let url = URL(string: link) else { return link }
+    let name = url.lastPathComponent.removingPercentEncoding ?? url.lastPathComponent
+    if !name.isEmpty, name != "/" {
+        return name
+    }
+    return url.host ?? link
+}

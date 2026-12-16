@@ -1,268 +1,251 @@
 import AVKit
 import SwiftUI
-import Translation
-import UniformTypeIdentifiers
 import UIKit
 
+/// واجهة «معلّق»: مزامنة قناة فيديو مباشرة مع صوت تعليق عربي منفصل.
+/// كل الروابط يدخلها المستخدم بنفسه؛ لا قنوات مدمجة في التطبيق.
 struct ContentView: View {
-    @StateObject private var player = PlayerEngine()
-    @StateObject private var engine = DubbingEngine()
+    @StateObject private var engine = MatchEngine()
 
     @State private var videoURLText = ""
-    @State private var pasteText = ""
-    @State private var showVideoImporter = false
-    @State private var showSubtitleImporter = false
-    @State private var showPasteBox = false
-    @State private var isCopyingVideo = false
-    @State private var statusMessage: String?
-    @State private var scrubValue: Double?
-    @State private var translationConfiguration: TranslationSession.Configuration?
-    @AppStorage("recentVideoLinks") private var recentLinksStorage = ""
-    @State private var recentLinks: [String] = []
+    @State private var audioURLText = ""
+    @State private var playlistURLText = ""
+    @State private var playlistKind: StreamKind = .video
+    @State private var channelSearch = ""
+    @State private var setupName = ""
+    @State private var sliderOffset: Double = 0
+    @State private var isEditingOffset = false
 
     var body: some View {
         ScrollView {
-            VStack(spacing: 16) {
+            VStack(alignment: .leading, spacing: 16) {
                 header
-                playerSection
-                currentCueSection
-                videoSection
-                subtitleSection
-                if engine.language == .english && !engine.cues.isEmpty {
-                    translationSection
-                }
-                settingsSection
-                if let statusMessage {
-                    Text(statusMessage)
-                        .font(.footnote)
-                        .foregroundStyle(.orange)
-                        .multilineTextAlignment(.center)
-                }
+                playerCard
+                controlsCard
+                howToCard
+                streamCard(kind: .video)
+                streamCard(kind: .audio)
+                syncCard
+                playlistCard
+                setupsCard
+                footerNote
             }
             .padding(16)
         }
-        .background(Color.black.ignoresSafeArea())
-        .onAppear {
-            loadRecentLinks()
-            player.onTime = { time in
-                engine.handleTime(time, isPlaying: player.userIntentPlaying)
-            }
-            engine.onDuck = { volume in
-                player.setVolume(volume)
-            }
-        }
-        .translationTask(translationConfiguration) { session in
-            await engine.translateAll(using: session)
-        }
-        .fileImporter(
-            isPresented: $showVideoImporter,
-            allowedContentTypes: [.movie, .video, .mpeg4Movie, .quickTimeMovie]
-        ) { result in
-            handleVideoImport(result)
-        }
-        .fileImporter(
-            isPresented: $showSubtitleImporter,
-            allowedContentTypes: subtitleTypes
-        ) { result in
-            handleSubtitleImport(result)
-        }
-    }
-
-    private var subtitleTypes: [UTType] {
-        var types: [UTType] = [.plainText, .text]
-        if let srt = UTType(filenameExtension: "srt") {
-            types.append(srt)
-        }
-        return types
-    }
-
-    // MARK: - Sections
-
-    private var header: some View {
-        VStack(spacing: 8) {
-            Image(systemName: "waveform.circle.fill")
-                .font(.system(size: 52))
-                .foregroundStyle(.white)
-            Text("صوتنا")
-                .font(.largeTitle.bold())
-                .foregroundStyle(.white)
-            Text("صوت عربي مدبلج فوق فيلمك الأجنبي، من ملف ترجمته")
-                .font(.subheadline)
-                .foregroundStyle(.white.opacity(0.85))
-                .multilineTextAlignment(.center)
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 24)
         .background(
             LinearGradient(
-                colors: [Color.orange, Color.pink, Color.purple],
-                startPoint: .topLeading,
-                endPoint: .bottomTrailing
+                colors: [Color(red: 0.05, green: 0.07, blue: 0.12), Color.black],
+                startPoint: .top,
+                endPoint: .bottom
             )
+            .ignoresSafeArea()
         )
-        .clipShape(RoundedRectangle(cornerRadius: 20))
-    }
-
-    private var playerSection: some View {
-        VStack(spacing: 12) {
-            if player.hasVideo {
-                VideoPlayer(player: player.player)
-                    .frame(height: 220)
-                    .clipShape(RoundedRectangle(cornerRadius: 14))
-            } else {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 14)
-                        .fill(Color.white.opacity(0.06))
-                    VStack(spacing: 8) {
-                        Image(systemName: "film")
-                            .font(.system(size: 36))
-                        Text("اختر فيديو من ملفاتك أو الصق رابطه")
-                            .font(.subheadline)
-                    }
-                    .foregroundStyle(.secondary)
-                }
-                .frame(height: 220)
+        .onChange(of: engine.targetOffset) { _, newValue in
+            if !isEditingOffset {
+                sliderOffset = newValue
             }
-
-            if !player.videoName.isEmpty {
-                Text(player.videoName)
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-            }
-
-            Slider(
-                value: Binding(
-                    get: { scrubValue ?? player.currentTime },
-                    set: { scrubValue = $0 }
-                ),
-                in: 0...max(player.duration, 1),
-                onEditingChanged: { editing in
-                    if !editing, let value = scrubValue {
-                        player.seek(to: value)
-                        engine.resetSync()
-                        scrubValue = nil
-                    }
-                }
-            )
-            .disabled(!player.hasVideo)
-
-            HStack {
-                Text(formatTime(scrubValue ?? player.currentTime))
-                Spacer()
-                Text(formatTime(player.duration))
-            }
-            .font(.caption.monospacedDigit())
-            .foregroundStyle(.secondary)
-
-            HStack(spacing: 28) {
-                Button {
-                    player.skip(by: -10)
-                    engine.resetSync()
-                } label: {
-                    Image(systemName: "gobackward.10")
-                        .font(.title2)
-                }
-                Button {
-                    if player.userIntentPlaying {
-                        player.pause()
-                        engine.pauseDubbing()
-                    } else {
-                        player.play()
-                    }
-                } label: {
-                    Image(systemName: player.userIntentPlaying ? "pause.circle.fill" : "play.circle.fill")
-                        .font(.system(size: 54))
-                }
-                Button {
-                    player.skip(by: 10)
-                    engine.resetSync()
-                } label: {
-                    Image(systemName: "goforward.10")
-                        .font(.title2)
-                }
-            }
-            .disabled(!player.hasVideo)
-
-            Picker("سرعة التشغيل", selection: Binding(
-                get: { player.playbackRate },
-                set: { player.setRate($0) }
-            )) {
-                Text("0.75×").tag(Float(0.75))
-                Text("1×").tag(Float(1.0))
-                Text("1.25×").tag(Float(1.25))
-            }
-            .pickerStyle(.segmented)
         }
-        .cardStyle()
     }
 
-    private var currentCueSection: some View {
-        VStack(spacing: 6) {
-            Text("السطر الحالي")
-                .font(.caption)
+    // MARK: - الترويسة والمشغّل
+
+    private var header: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("معلّق")
+                .font(.largeTitle.bold())
+                .foregroundStyle(.white)
+            Text("شاهد المباراة بصورة القناة وصوت المعلّق العربي، متزامنين.")
+                .font(.subheadline)
                 .foregroundStyle(.secondary)
-            Text(engine.currentDisplayText ?? "—")
-                .font(.title3.bold())
-                .multilineTextAlignment(.center)
-                .frame(maxWidth: .infinity, minHeight: 56)
+        }
+    }
+
+    private var playerCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 14)
+                    .fill(Color.white.opacity(0.06))
+                if engine.hasVideo {
+                    VideoPlayer(player: engine.videoPlayer)
+                        .clipShape(RoundedRectangle(cornerRadius: 14))
+                } else {
+                    VStack(spacing: 8) {
+                        Image(systemName: "sportscourt")
+                            .font(.largeTitle)
+                            .foregroundStyle(.secondary)
+                        Text("حمّل رابط قناة الفيديو لتبدأ المباراة")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+            .frame(height: 220)
+
+            HStack(spacing: 8) {
+                stateChip(title: "الفيديو", state: engine.videoState, name: engine.videoName)
+                stateChip(title: "التعليق", state: engine.audioState, name: engine.audioName)
+            }
         }
         .cardStyle()
     }
 
-    private var videoSection: some View {
+    private func stateChip(title: String, state: StreamState, name: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title)
+                .font(.caption.bold())
+                .foregroundStyle(.secondary)
+            Text(name.isEmpty ? state.title : "\(state.title) — \(name)")
+                .font(.footnote)
+                .foregroundStyle(stateColor(state))
+                .lineLimit(1)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(8)
+        .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 10))
+    }
+
+    private func stateColor(_ state: StreamState) -> Color {
+        switch state {
+        case .idle: return .secondary
+        case .loading: return .orange
+        case .ready: return .green
+        case .failed: return .red
+        }
+    }
+
+    private var controlsCard: some View {
         VStack(alignment: .leading, spacing: 12) {
-            sectionTitle("١ — الفيديو")
-            Button {
-                showVideoImporter = true
-            } label: {
-                Label(isCopyingVideo ? "جارٍ نسخ الفيديو…" : "اختر فيديو من Files",
-                      systemImage: "folder")
-                    .frame(maxWidth: .infinity)
+            HStack(spacing: 12) {
+                Button {
+                    engine.togglePlayPause()
+                } label: {
+                    Label(engine.isPlaying ? "إيقاف" : "تشغيل المباراة",
+                          systemImage: engine.isPlaying ? "pause.fill" : "play.fill")
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(!engine.hasAnyStream)
+
+                Button {
+                    engine.syncFromLive()
+                } label: {
+                    Label("مزامنة من البث المباشر", systemImage: "dot.radiowaves.left.and.right")
+                }
+                .buttonStyle(.bordered)
+                .disabled(!engine.hasAnyStream)
             }
-            .buttonStyle(.borderedProminent)
-            .disabled(isCopyingVideo)
+
+            if let remaining = engine.waitRemaining {
+                HStack(spacing: 8) {
+                    ProgressView()
+                    Text("\(engine.waitDescription ?? "جارٍ ضبط المزامنة…") \(Int(remaining.rounded(.up))) ثانية")
+                        .font(.footnote)
+                        .foregroundStyle(.orange)
+                }
+            }
+
+            if let message = engine.statusMessage {
+                Text(message)
+                    .font(.footnote)
+                    .foregroundStyle(.orange)
+            }
+        }
+        .cardStyle()
+    }
+
+    private var howToCard: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            sectionTitle("طريقة الاستخدام")
+            Text("١ — ضع رابط قناة الفيديو المباشر (m3u8) ورابط صوت التعليق العربي، أو حمّلهما من قائمة M3U خاصة بك.")
+            Text("٢ — اضغط «تشغيل المباراة»؛ صوت القناة الأصلي مكتوم افتراضياً وتسمع التعليق العربي.")
+            Text("٣ — إن سبق التعليقُ الصورة أو تأخر عنها، قدّم أو أخّر من بطاقة المزامنة حتى يتطابقا.")
+        }
+        .font(.footnote)
+        .foregroundStyle(.secondary)
+        .cardStyle()
+    }
+
+    // MARK: - بطاقتا الفيديو والصوت
+
+    private func streamCard(kind: StreamKind) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            sectionTitle(kind == .video ? "قناة الفيديو" : "صوت التعليق العربي")
 
             HStack {
-                TextField("أو الصق رابط فيديو مباشر MP4 / HLS", text: $videoURLText)
-                    .textFieldStyle(.roundedBorder)
-                    .autocorrectionDisabled()
-                    .textInputAutocapitalization(.never)
-                    .environment(\.layoutDirection, .leftToRight)
+                TextField(
+                    kind == .video ? "رابط فيديو مباشر m3u8" : "رابط صوت مباشر",
+                    text: kind == .video ? $videoURLText : $audioURLText
+                )
+                .textFieldStyle(.roundedBorder)
+                .autocorrectionDisabled()
+                .textInputAutocapitalization(.never)
+                .environment(\.layoutDirection, .leftToRight)
+
                 Button("تحميل") {
-                    loadVideoFromURLText()
+                    loadFromField(kind: kind)
                 }
                 .buttonStyle(.bordered)
             }
 
             Button {
-                pasteFromClipboard()
+                pasteAndLoad(kind: kind)
             } label: {
                 Label("الصق الرابط من الحافظة وشغّله", systemImage: "doc.on.clipboard")
                     .frame(maxWidth: .infinity)
             }
             .buttonStyle(.bordered)
 
-            if !recentLinks.isEmpty {
+            volumeRow(kind: kind)
+            recentsList(kind: kind)
+        }
+        .cardStyle()
+    }
+
+    private func volumeRow(kind: StreamKind) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Text(kind == .video ? "صوت القناة الأصلي" : "صوت التعليق")
+                    .font(.subheadline)
+                    .foregroundStyle(.white)
+                Spacer()
+                Text("\(Int((kind == .video ? engine.originalVolume : engine.commentaryVolume) * 100))٪")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+            Slider(
+                value: kind == .video ? $engine.originalVolume : $engine.commentaryVolume,
+                in: 0...1
+            )
+            if kind == .video {
+                Text("افتراضياً مكتوم حتى تسمع التعليق العربي وحده؛ ارفعه إن أردت أجواء الملعب بخلفية خفيفة.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private func recentsList(kind: StreamKind) -> some View {
+        let recents = kind == .video ? engine.recentVideoLinks : engine.recentAudioLinks
+        return Group {
+            if !recents.isEmpty {
                 HStack {
                     Text("آخر الروابط")
                         .font(.subheadline.bold())
                         .foregroundStyle(.white)
                     Spacer()
                     Button("مسح الكل") {
-                        recentLinks = []
-                        saveRecentLinks()
+                        engine.clearRecents(kind: kind)
                     }
                     .font(.footnote)
                 }
-                ForEach(recentLinks, id: \.self) { link in
+                ForEach(recents, id: \.self) { link in
                     HStack(spacing: 8) {
                         Button {
-                            videoURLText = link
-                            loadVideoFromURLText()
+                            setField(link, kind: kind)
+                            engine.load(kind: kind, urlString: link)
                         } label: {
                             VStack(alignment: .leading, spacing: 2) {
-                                Text(recentLinkTitle(link))
+                                Text(linkTitle(link))
                                     .font(.subheadline)
                                     .foregroundStyle(.white)
                                     .lineLimit(1)
@@ -275,8 +258,207 @@ struct ContentView: View {
                             .frame(maxWidth: .infinity, alignment: .leading)
                         }
                         Button(role: .destructive) {
-                            recentLinks.removeAll { $0 == link }
-                            saveRecentLinks()
+                            engine.deleteRecent(link: link, kind: kind)
+                        } label: {
+                            Image(systemName: "trash")
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // MARK: - المزامنة والتأخير
+
+    private var syncCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            sectionTitle("المزامنة والتأخير")
+
+            Text(offsetDescription(engine.targetOffset))
+                .font(.headline)
+                .foregroundStyle(.white)
+            Text("الإزاحة الحالية: \(Int(engine.targetOffset)) ثانية (من ‎-120‎ إلى ‎+120‎)")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+
+            Slider(value: $sliderOffset, in: -120...120, step: 1) { editing in
+                isEditingOffset = editing
+                if !editing {
+                    engine.setOffset(sliderOffset)
+                }
+            }
+
+            HStack(spacing: 8) {
+                offsetButton("-10", delta: -10)
+                offsetButton("-1", delta: -1)
+                Button("تصفير") {
+                    engine.setOffset(0)
+                }
+                .buttonStyle(.bordered)
+                .frame(maxWidth: .infinity)
+                offsetButton("+1", delta: 1)
+                offsetButton("+10", delta: 10)
+            }
+
+            Text("تقديم الصوت يوقف الصورة مؤقتاً مدة الفرق، وتأخيره يوقف الصوت مؤقتاً؛ هكذا تُضبط المزامنة في بث حي لا يقبل القفز.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+        .cardStyle()
+    }
+
+    private func offsetButton(_ title: String, delta: Double) -> some View {
+        Button(title) {
+            engine.adjustOffset(by: delta)
+        }
+        .buttonStyle(.bordered)
+        .frame(maxWidth: .infinity)
+        .environment(\.layoutDirection, .leftToRight)
+    }
+
+    // MARK: - القوائم والقنوات
+
+    private var filteredChannels: [Channel] {
+        let query = channelSearch.trimmingCharacters(in: .whitespaces)
+        let all = engine.channels
+        guard !query.isEmpty else { return Array(all.prefix(200)) }
+        return Array(all.filter {
+            $0.name.localizedCaseInsensitiveContains(query)
+                || ($0.group?.localizedCaseInsensitiveContains(query) ?? false)
+        }.prefix(200))
+    }
+
+    private var playlistCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            sectionTitle("قائمة قنوات M3U")
+
+            Picker("نوع القائمة", selection: $playlistKind) {
+                ForEach(StreamKind.allCases) { kind in
+                    Text(kind.title).tag(kind)
+                }
+            }
+            .pickerStyle(.segmented)
+
+            HStack {
+                TextField("رابط قائمة M3U", text: $playlistURLText)
+                    .textFieldStyle(.roundedBorder)
+                    .autocorrectionDisabled()
+                    .textInputAutocapitalization(.never)
+                    .environment(\.layoutDirection, .leftToRight)
+
+                Button {
+                    if let text = UIPasteboard.general.string {
+                        playlistURLText = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                    }
+                } label: {
+                    Image(systemName: "doc.on.clipboard")
+                }
+                .buttonStyle(.bordered)
+            }
+
+            Button {
+                engine.loadPlaylist(urlString: playlistURLText, kind: playlistKind)
+            } label: {
+                if engine.isLoadingPlaylist {
+                    HStack {
+                        ProgressView()
+                        Text("جارٍ تحميل القائمة…")
+                    }
+                    .frame(maxWidth: .infinity)
+                } else {
+                    Label("تحميل القائمة", systemImage: "list.bullet")
+                        .frame(maxWidth: .infinity)
+                }
+            }
+            .buttonStyle(.borderedProminent)
+            .disabled(engine.isLoadingPlaylist)
+
+            if let message = engine.playlistMessage {
+                Text(message)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+
+            if !engine.channels.isEmpty {
+                TextField("ابحث في القنوات", text: $channelSearch)
+                    .textFieldStyle(.roundedBorder)
+                    .autocorrectionDisabled()
+
+                ForEach(filteredChannels) { channel in
+                    Button {
+                        setField(channel.url, kind: engine.playlistKind)
+                        engine.load(kind: engine.playlistKind, urlString: channel.url, name: channel.name)
+                    } label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: engine.playlistKind == .video ? "tv" : "speaker.wave.2")
+                                .foregroundStyle(.secondary)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(channel.name)
+                                    .font(.subheadline)
+                                    .foregroundStyle(.white)
+                                    .lineLimit(1)
+                                if let group = channel.group {
+                                    Text(group)
+                                        .font(.caption2)
+                                        .foregroundStyle(.secondary)
+                                        .lineLimit(1)
+                                }
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                    }
+                }
+            }
+        }
+        .cardStyle()
+    }
+
+    // MARK: - الإعدادات المحفوظة
+
+    private var setupsCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            sectionTitle("إعدادات مباريات محفوظة")
+
+            HStack {
+                TextField("اسم الإعداد، مثل: الدوري الإنجليزي", text: $setupName)
+                    .textFieldStyle(.roundedBorder)
+                Button("حفظ") {
+                    if engine.saveSetup(name: setupName, videoURL: videoURLText, audioURL: audioURLText) {
+                        setupName = ""
+                    }
+                }
+                .buttonStyle(.bordered)
+            }
+            Text("يحفظ رابطي الفيديو والصوت وإزاحة المزامنة الحالية على جهازك فقط، لاستعادتها بضغطة قبل المباراة.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+
+            if engine.setups.isEmpty {
+                Text("لا إعدادات محفوظة بعد.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            } else {
+                ForEach(engine.setups) { setup in
+                    HStack(spacing: 8) {
+                        Button {
+                            videoURLText = setup.videoURL
+                            audioURLText = setup.audioURL
+                            engine.applySetup(setup)
+                        } label: {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(setup.name)
+                                    .font(.subheadline.bold())
+                                    .foregroundStyle(.white)
+                                    .lineLimit(1)
+                                Text(offsetDescription(setup.offsetSeconds))
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        Button(role: .destructive) {
+                            engine.deleteSetup(setup)
                         } label: {
                             Image(systemName: "trash")
                         }
@@ -287,365 +469,54 @@ struct ContentView: View {
         .cardStyle()
     }
 
-    private var subtitleSection: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            sectionTitle("٢ — ملف الترجمة SRT")
-
-            Picker("لغة الترجمة", selection: $engine.language) {
-                ForEach(SubtitleLanguage.allCases) { language in
-                    Text(language.title).tag(language)
-                }
-            }
-            .pickerStyle(.segmented)
-
-            Button {
-                showSubtitleImporter = true
-            } label: {
-                Label("اختر ملف SRT من Files", systemImage: "doc.text")
-                    .frame(maxWidth: .infinity)
-            }
-            .buttonStyle(.borderedProminent)
-
-            HStack {
-                Button("الصق نص SRT") {
-                    showPasteBox.toggle()
-                }
-                .buttonStyle(.bordered)
-                Button("جرّب بنص تجريبي") {
-                    loadSubtitleText(demoSRT, name: "نص تجريبي إنجليزي")
-                    engine.language = .english
-                    statusMessage = "تم تحميل النص التجريبي. اختر أي فيديو عندك ثم ترجم الأسطر وشغّل."
-                }
-                .buttonStyle(.bordered)
-            }
-
-            if showPasteBox {
-                TextEditor(text: $pasteText)
-                    .frame(height: 140)
-                    .environment(\.layoutDirection, .leftToRight)
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 8)
-                            .stroke(Color.secondary.opacity(0.4))
-                    )
-                Button("استخدم النص الملصق") {
-                    loadSubtitleText(pasteText, name: "نص ملصق")
-                }
-                .buttonStyle(.borderedProminent)
-                .disabled(pasteText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            }
-
-            if !engine.cues.isEmpty {
-                Text("\(engine.subtitleName): \(engine.cues.count) سطراً، آخر سطر عند \(formatTime(engine.cues.last?.end ?? 0))")
-                    .font(.footnote)
-                    .foregroundStyle(.green)
-            }
-            if engine.language == .arabic {
-                Text("الترجمة العربية تُنطق مباشرة دون ترجمة.")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-            }
-        }
-        .cardStyle()
+    private var footerNote: some View {
+        Text("«معلّق» لا يحتوي أي قنوات أو روابط مدمجة؛ كل البثوث من روابط تدخلها بنفسك.")
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .frame(maxWidth: .infinity, alignment: .center)
     }
 
-    private var translationSection: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            sectionTitle("٣ — ترجمة الأسطر للعربية على الجهاز")
+    // MARK: - مساعدات
 
-            if engine.isTranslating {
-                ProgressView(
-                    value: Double(engine.translatedCount),
-                    total: Double(max(engine.translatedTotal, 1))
-                )
-                Text("تُرجمت \(engine.translatedCount) من \(engine.translatedTotal) سطراً…")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                Button("إيقاف الترجمة", role: .destructive) {
-                    engine.cancelTranslation()
-                }
-                .buttonStyle(.bordered)
-            } else {
-                Button {
-                    triggerTranslation()
-                } label: {
-                    Label(
-                        engine.translatedCount > 0
-                            ? "أكمل الترجمة (\(engine.translatedCount)/\(engine.translatedTotal))"
-                            : "ترجم الأسطر",
-                        systemImage: "character.bubble"
-                    )
-                    .frame(maxWidth: .infinity)
-                }
-                .buttonStyle(.borderedProminent)
-                if engine.translatedCount == engine.translatedTotal, engine.translatedTotal > 0 {
-                    Text("اكتملت ترجمة كل الأسطر. شغّل الفيديو واستمع للدبلجة.")
-                        .font(.footnote)
-                        .foregroundStyle(.green)
-                }
-            }
-
-            if let error = engine.translationError {
-                Text(error)
-                    .font(.footnote)
-                    .foregroundStyle(.red)
-            }
-            Text("الترجمة تتم على جهازك بإطار Apple Translation، وقد يطلب النظام تنزيل حزمة اللغة العربية مرة واحدة.")
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-        }
-        .cardStyle()
-    }
-
-    private var settingsSection: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            sectionTitle("إعدادات الدبلجة")
-
-            Toggle("الدبلجة الصوتية", isOn: $engine.dubbingEnabled)
-            Text("إيقافها يبقي الترجمة المرئية أسفل المشغّل دون صوت.")
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-
-            Picker("محرك الصوت", selection: $engine.voiceEngine) {
-                ForEach(VoiceEngine.allCases) { voiceEngine in
-                    Text(voiceEngine.title).tag(voiceEngine)
-                }
-            }
-            .pickerStyle(.segmented)
-
-            if engine.voiceEngine == .piper {
-                if engine.piperModelAvailable {
-                    Text("نموذج Piper العربي مضمّن في التطبيق ويعمل دون إنترنت.")
-                        .font(.footnote)
-                        .foregroundStyle(.green)
-                } else {
-                    Text("نموذج Piper غير موجود في هذه النسخة، وسيُستخدم صوت النظام.")
-                        .font(.footnote)
-                        .foregroundStyle(.orange)
-                }
-
-                if engine.isGeneratingVoice {
-                    ProgressView(
-                        value: Double(engine.generatedCount),
-                        total: Double(max(engine.generationTotal, 1))
-                    )
-                    Text("وُلّد صوت \(engine.generatedCount) من \(engine.generationTotal) سطراً…")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                    Button("إيقاف التوليد", role: .destructive) {
-                        engine.cancelVoiceGeneration()
-                    }
-                    .buttonStyle(.bordered)
-                } else {
-                    Button {
-                        Task { await engine.generateAllVoice() }
-                    } label: {
-                        Label(
-                            engine.generatedCount > 0
-                                ? "أكمل توليد الصوت العربي (\(engine.generatedCount)/\(engine.generationTotal))"
-                                : "توليد الصوت العربي",
-                            systemImage: "waveform"
-                        )
-                        .frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .disabled(engine.cues.isEmpty || !engine.piperModelAvailable)
-                    if engine.generationTotal > 0,
-                       engine.generatedCount == engine.generationTotal {
-                        Text("اكتمل توليد صوت كل الأسطر. شغّل الفيديو واستمع للدبلجة.")
-                            .font(.footnote)
-                            .foregroundStyle(.green)
-                    }
-                }
-                Text("أول توليد لفيلم كامل قد يستغرق دقائق ويحدث مرة واحدة، ثم يُحفظ الصوت على الجهاز ويُعاد استخدامه. الأسطر غير المولّدة تُنطق بصوت النظام.")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-            }
-
-            if let voiceError = engine.voiceError {
-                Text(voiceError)
-                    .font(.footnote)
-                    .foregroundStyle(.red)
-            }
-
-            settingSlider(
-                title: "صوت الفيلم أثناء الدبلجة: \(Int(engine.duckLevel * 100))٪",
-                value: $engine.duckLevel,
-                range: 0...0.5
-            )
-            settingSlider(
-                title: "سرعة الصوت العربي",
-                value: $engine.speechRate,
-                range: 0.35...0.65
-            )
-            settingSlider(
-                title: "طبقة الصوت",
-                value: $engine.pitch,
-                range: 0.8...1.2
-            )
-
-            Button {
-                engine.speakTest()
-            } label: {
-                Label("اختبار الصوت", systemImage: "speaker.wave.2")
-                    .frame(maxWidth: .infinity)
-            }
-            .buttonStyle(.bordered)
-        }
-        .cardStyle()
-    }
-
-    // MARK: - Helpers
-
-    private func sectionTitle(_ text: String) -> some View {
-        Text(text)
+    private func sectionTitle(_ title: String) -> some View {
+        Text(title)
             .font(.headline)
+            .foregroundStyle(.white)
     }
 
-    private func settingSlider(title: String, value: Binding<Double>,
-                               range: ClosedRange<Double>) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(title)
-                .font(.subheadline)
-            Slider(value: value, in: range)
+    private func setField(_ text: String, kind: StreamKind) {
+        switch kind {
+        case .video: videoURLText = text
+        case .audio: audioURLText = text
         }
     }
 
-    private func triggerTranslation() {
-        if translationConfiguration == nil {
-            translationConfiguration = TranslationSession.Configuration(
-                source: Locale.Language(identifier: "en"),
-                target: Locale.Language(identifier: "ar")
-            )
-        } else {
-            translationConfiguration?.invalidate()
-        }
+    private func loadFromField(kind: StreamKind) {
+        let text = kind == .video ? videoURLText : audioURLText
+        engine.load(kind: kind, urlString: text)
     }
 
-    private func loadVideoFromURLText() {
-        let trimmed = videoURLText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let url = URL(string: trimmed),
-              let scheme = url.scheme?.lowercased(),
-              scheme == "http" || scheme == "https" else {
-            statusMessage = "الرابط غير صالح. الصق رابط فيديو مباشر يبدأ بـ http أو https."
-            return
-        }
-        engine.resetSync()
-        player.load(url: url, name: url.lastPathComponent.isEmpty ? trimmed : url.lastPathComponent)
-        statusMessage = nil
-        rememberLink(trimmed)
-    }
-
-    private func pasteFromClipboard() {
+    private func pasteAndLoad(kind: StreamKind) {
         guard let text = UIPasteboard.general.string?
             .trimmingCharacters(in: .whitespacesAndNewlines),
               !text.isEmpty else {
-            statusMessage = "الحافظة فارغة. انسخ رابط الفيديو أولاً ثم اضغط الزر."
+            engine.statusMessage = "الحافظة فارغة. انسخ رابط البث أولاً ثم اضغط الزر."
             return
         }
-        videoURLText = text
-        loadVideoFromURLText()
-    }
-
-    private func rememberLink(_ link: String) {
-        recentLinks.removeAll { $0 == link }
-        recentLinks.insert(link, at: 0)
-        recentLinks = Array(recentLinks.prefix(10))
-        saveRecentLinks()
-    }
-
-    private func loadRecentLinks() {
-        guard let data = recentLinksStorage.data(using: .utf8),
-              let links = try? JSONDecoder().decode([String].self, from: data) else {
-            return
-        }
-        recentLinks = links
-    }
-
-    private func saveRecentLinks() {
-        if let data = try? JSONEncoder().encode(recentLinks),
-           let text = String(data: data, encoding: .utf8) {
-            recentLinksStorage = text
-        }
-    }
-
-    private func recentLinkTitle(_ link: String) -> String {
-        guard let url = URL(string: link) else { return link }
-        let name = url.lastPathComponent.removingPercentEncoding ?? url.lastPathComponent
-        return name.isEmpty ? (url.host ?? link) : name
-    }
-
-    private func loadSubtitleText(_ text: String, name: String) {
-        let cues = SubtitleParser.parse(text)
-        guard !cues.isEmpty else {
-            statusMessage = "لم أجد أسطر ترجمة صالحة. تأكد أن الملف بصيغة SRT وفيه توقيتات."
-            return
-        }
-        engine.setCues(cues, name: name)
-        statusMessage = nil
-    }
-
-    private func handleVideoImport(_ result: Result<URL, Error>) {
-        guard case .success(let source) = result else {
-            if case .failure(let error) = result {
-                statusMessage = "تعذّر اختيار الفيديو: \(error.localizedDescription)"
-            }
-            return
-        }
-        isCopyingVideo = true
-        statusMessage = nil
-        let accessing = source.startAccessingSecurityScopedResource()
-        Task {
-            let copied = await Task.detached(priority: .userInitiated) { () -> URL? in
-                let destination = FileManager.default.temporaryDirectory
-                    .appendingPathComponent("sawtna-\(UUID().uuidString)-\(source.lastPathComponent)")
-                do {
-                    try FileManager.default.copyItem(at: source, to: destination)
-                    return destination
-                } catch {
-                    return nil
-                }
-            }.value
-            if accessing {
-                source.stopAccessingSecurityScopedResource()
-            }
-            isCopyingVideo = false
-            if let copied {
-                engine.resetSync()
-                player.load(url: copied, name: source.lastPathComponent)
-            } else {
-                statusMessage = "تعذّر نسخ ملف الفيديو. جرّب ملفاً آخر أو رابطاً مباشراً."
-            }
-        }
-    }
-
-    private func handleSubtitleImport(_ result: Result<URL, Error>) {
-        guard case .success(let source) = result else {
-            if case .failure(let error) = result {
-                statusMessage = "تعذّر اختيار ملف الترجمة: \(error.localizedDescription)"
-            }
-            return
-        }
-        let accessing = source.startAccessingSecurityScopedResource()
-        defer {
-            if accessing {
-                source.stopAccessingSecurityScopedResource()
-            }
-        }
-        guard let data = try? Data(contentsOf: source),
-              let text = SubtitleParser.decode(data) else {
-            statusMessage = "تعذّرت قراءة ملف الترجمة أو ترميزه غير مدعوم."
-            return
-        }
-        loadSubtitleText(text, name: source.lastPathComponent)
+        setField(text, kind: kind)
+        engine.load(kind: kind, urlString: text)
     }
 }
 
 private extension View {
     func cardStyle() -> some View {
         self
-            .padding(16)
+            .padding(14)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color.white.opacity(0.06))
-            .clipShape(RoundedRectangle(cornerRadius: 16))
+            .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 16))
+            .overlay(
+                RoundedRectangle(cornerRadius: 16)
+                    .stroke(Color.white.opacity(0.08), lineWidth: 1)
+            )
     }
 }
