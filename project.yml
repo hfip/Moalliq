@@ -4,6 +4,11 @@ options:
   deploymentTarget:
     iOS: "18.0"
   generateEmptyDirectories: true
+packages:
+  sherpa-onnx:
+    url: https://github.com/k2-fsa/sherpa-onnx
+    exactVersion: 1.13.8
+
 targets:
   Sawtna:
     type: application
@@ -11,7 +16,15 @@ targets:
     deploymentTarget: "18.0"
     sources:
       - path: App
+        excludes:
+          - "Resources/**"
+      - path: App/Resources/PiperModel
+        type: folder
+        buildPhase: resources
       - path: Assets.xcassets
+    dependencies:
+      - package: sherpa-onnx
+        product: sherpa-onnx
     info:
       path: Info.plist
       properties:
@@ -30,8 +43,8 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.sawtna.app
         PRODUCT_NAME: Sawtna
-        MARKETING_VERSION: "1.0.0"
-        CURRENT_PROJECT_VERSION: "1"
+        MARKETING_VERSION: "1.1.0"
+        CURRENT_PROJECT_VERSION: "2"
         SWIFT_VERSION: "5.0"
         TARGETED_DEVICE_FAMILY: "1"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon

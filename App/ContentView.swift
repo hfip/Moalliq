@@ -405,6 +405,68 @@ struct ContentView: View {
                 .font(.footnote)
                 .foregroundStyle(.secondary)
 
+            Picker("محرك الصوت", selection: $engine.voiceEngine) {
+                ForEach(VoiceEngine.allCases) { voiceEngine in
+                    Text(voiceEngine.title).tag(voiceEngine)
+                }
+            }
+            .pickerStyle(.segmented)
+
+            if engine.voiceEngine == .piper {
+                if engine.piperModelAvailable {
+                    Text("نموذج Piper العربي مضمّن في التطبيق ويعمل دون إنترنت.")
+                        .font(.footnote)
+                        .foregroundStyle(.green)
+                } else {
+                    Text("نموذج Piper غير موجود في هذه النسخة، وسيُستخدم صوت النظام.")
+                        .font(.footnote)
+                        .foregroundStyle(.orange)
+                }
+
+                if engine.isGeneratingVoice {
+                    ProgressView(
+                        value: Double(engine.generatedCount),
+                        total: Double(max(engine.generationTotal, 1))
+                    )
+                    Text("وُلّد صوت \(engine.generatedCount) من \(engine.generationTotal) سطراً…")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                    Button("إيقاف التوليد", role: .destructive) {
+                        engine.cancelVoiceGeneration()
+                    }
+                    .buttonStyle(.bordered)
+                } else {
+                    Button {
+                        Task { await engine.generateAllVoice() }
+                    } label: {
+                        Label(
+                            engine.generatedCount > 0
+                                ? "أكمل توليد الصوت العربي (\(engine.generatedCount)/\(engine.generationTotal))"
+                                : "توليد الصوت العربي",
+                            systemImage: "waveform"
+                        )
+                        .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(engine.cues.isEmpty || !engine.piperModelAvailable)
+                    if engine.generationTotal > 0,
+                       engine.generatedCount == engine.generationTotal {
+                        Text("اكتمل توليد صوت كل الأسطر. شغّل الفيديو واستمع للدبلجة.")
+                            .font(.footnote)
+                            .foregroundStyle(.green)
+                    }
+                }
+                Text("أول توليد لفيلم كامل قد يستغرق دقائق ويحدث مرة واحدة، ثم يُحفظ الصوت على الجهاز ويُعاد استخدامه. الأسطر غير المولّدة تُنطق بصوت النظام.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+
+            if let voiceError = engine.voiceError {
+                Text(voiceError)
+                    .font(.footnote)
+                    .foregroundStyle(.red)
+            }
+
             settingSlider(
                 title: "صوت الفيلم أثناء الدبلجة: \(Int(engine.duckLevel * 100))٪",
                 value: $engine.duckLevel,

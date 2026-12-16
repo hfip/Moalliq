@@ -1,0 +1,6 @@
+build/
+App/Resources/PiperModel/
+Sawtna.xcodeproj/
+Info.plist
+*.ipa
+.DS_Store
