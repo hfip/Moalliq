@@ -59,6 +59,31 @@ final class MatchEngine: ObservableObject {
 
     @Published var statusMessage: String?
 
+    // المزامنة التلقائية وتأخير البدء لكل مصدر (ملي ثانية)
+    @Published private(set) var offsetSource: OffsetSource = .manual
+    @Published private(set) var isAutoSyncing = false
+    @Published var autoSyncMessage: String?
+    @Published var autoRecheckEnabled = false {
+        didSet {
+            defaults.set(autoRecheckEnabled, forKey: Keys.autoRecheck)
+            if autoRecheckEnabled { startAutoRecheck() } else { stopAutoRecheck() }
+        }
+    }
+    @Published var videoDelayMs: Int = 0
+    @Published var audioDelayMs: Int = 0
+
+    // مصادر القنوات المحفوظة وقنواتها ومفضلاتها
+    @Published private(set) var sources: [IPTVSource] = []
+    @Published private(set) var channelsBySource: [UUID: [SourceChannel]] = [:]
+    @Published private(set) var categoriesBySource: [UUID: [XtreamCategory]] = [:]
+    @Published private(set) var accountSummaryBySource: [UUID: String] = [:]
+    @Published private(set) var loadingSourceId: UUID?
+    @Published var sourceMessage: String?
+    @Published private(set) var favoriteChannels: [SavedChannel] = []
+    @Published private(set) var recentChannels: [SavedChannel] = []
+    @Published private(set) var selectedVideoRef: ChannelRef?
+    @Published private(set) var selectedAudioRef: ChannelRef?
+
     // القوائم والقنوات
     @Published private(set) var channels: [Channel] = []
     @Published private(set) var playlistKind: StreamKind = .video
@@ -72,6 +97,7 @@ final class MatchEngine: ObservableObject {
 
     private var videoURL: URL?
     private var audioURL: URL?
+    var autoRecheckTask: Task<Void, Never>?
 
     /// الإزاحة المحققة فعلياً الآن أثناء التشغيل.
     private var appliedOffset: Double = 0
@@ -89,7 +115,20 @@ final class MatchEngine: ObservableObject {
         static let recentVideo = "moalliq.recentVideoLinks"
         static let recentAudio = "moalliq.recentAudioLinks"
         static let setups = "moalliq.matchSetups"
+        static let sources = "moalliq.sources"
+        static let favorites = "moalliq.favoriteChannels"
+        static let recentChannels = "moalliq.recentChannels"
+        static let autoRecheck = "moalliq.autoRecheck"
     }
+
+    // مفاتيح الحفظ التي تحتاجها امتدادات المحرك
+    var sourcesDefaultsKey: String { Keys.sources }
+    var favoritesDefaultsKey: String { Keys.favorites }
+    var recentChannelsDefaultsKey: String { Keys.recentChannels }
+    var setupsDefaultsKey: String { Keys.setups }
+    var userDefaults: UserDefaults { defaults }
+    var currentVideoURL: URL? { videoURL }
+    var currentAudioURL: URL? { audioURL }
 
     init() {
         videoPlayer.automaticallyWaitsToMinimizeStalling = true
@@ -107,6 +146,43 @@ final class MatchEngine: ObservableObject {
            let decoded = try? JSONDecoder().decode([MatchSetup].self, from: data) {
             setups = decoded
         }
+        if let data = defaults.data(forKey: Keys.sources),
+           let decoded = try? JSONDecoder().decode([IPTVSource].self, from: data) {
+            sources = decoded
+        }
+        if let data = defaults.data(forKey: Keys.favorites),
+           let decoded = try? JSONDecoder().decode([SavedChannel].self, from: data) {
+            favoriteChannels = decoded
+        }
+        if let data = defaults.data(forKey: Keys.recentChannels),
+           let decoded = try? JSONDecoder().decode([SavedChannel].self, from: data) {
+            recentChannels = decoded
+        }
+        autoRecheckEnabled = defaults.bool(forKey: Keys.autoRecheck)
+        if autoRecheckEnabled {
+            startAutoRecheck()
+        }
+    }
+
+    // مساعدات حالة للامتدادات (المصادر والمزامنة التلقائية)
+    func setSources(_ value: [IPTVSource]) { sources = value }
+    func setChannels(_ value: [SourceChannel], for sourceId: UUID) { channelsBySource[sourceId] = value }
+    func setCategories(_ value: [XtreamCategory], for sourceId: UUID) { categoriesBySource[sourceId] = value }
+    func setAccountSummary(_ value: String?, for sourceId: UUID) { accountSummaryBySource[sourceId] = value }
+    func setLoadingSourceId(_ value: UUID?) { loadingSourceId = value }
+    func setFavoriteChannels(_ value: [SavedChannel]) { favoriteChannels = value }
+    func setRecentChannels(_ value: [SavedChannel]) { recentChannels = value }
+    func setSelectedRef(_ ref: ChannelRef?, kind: StreamKind) {
+        if kind == .video { selectedVideoRef = ref } else { selectedAudioRef = ref }
+    }
+    func setOffsetSource(_ value: OffsetSource) { offsetSource = value }
+    func setIsAutoSyncing(_ value: Bool) { isAutoSyncing = value }
+    func setTargetOffsetValue(_ value: Double) { targetOffset = value }
+    func persistSetupsPublic() { persistSetups() }
+    func replaceSetups(_ value: [MatchSetup]) { setups = value }
+    func resyncApplyingDelays() {
+        isPlaying = true
+        Task { await syncToLiveEdgeAndApplyOffset() }
     }
 
     deinit {
@@ -125,7 +201,8 @@ final class MatchEngine: ObservableObject {
 
     /// يحمّل رابط بث مباشر في المشغّل المناسب. يعيد true إن كان الرابط صالحاً.
     @discardableResult
-    func load(kind: StreamKind, urlString: String, name: String? = nil) -> Bool {
+    func load(kind: StreamKind, urlString: String, name: String? = nil,
+              rememberLink: Bool = true, ref: ChannelRef? = nil) -> Bool {
         let trimmed = urlString.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let url = URL(string: trimmed),
               let scheme = url.scheme?.lowercased(),
@@ -134,6 +211,7 @@ final class MatchEngine: ObservableObject {
             return false
         }
         statusMessage = nil
+        setSelectedRef(ref, kind: kind)
 
         let item = AVPlayerItem(url: url)
         switch kind {
@@ -144,7 +222,7 @@ final class MatchEngine: ObservableObject {
             videoPlayer.replaceCurrentItem(with: item)
             videoPlayer.volume = Float(min(max(originalVolume, 0), 1))
             observe(item: item, kind: .video)
-            remember(link: trimmed, kind: .video)
+            if rememberLink { remember(link: trimmed, kind: .video) }
         case .audio:
             audioURL = url
             audioName = name ?? linkTitle(trimmed)
@@ -152,7 +230,7 @@ final class MatchEngine: ObservableObject {
             audioPlayer.replaceCurrentItem(with: item)
             audioPlayer.volume = Float(min(max(commentaryVolume, 0), 1))
             observe(item: item, kind: .audio)
-            remember(link: trimmed, kind: .audio)
+            if rememberLink { remember(link: trimmed, kind: .audio) }
         }
 
         if isPlaying, waitingKind != kind {
@@ -287,8 +365,10 @@ final class MatchEngine: ObservableObject {
         if hasVideo { videoPlayer.play() }
         if hasAudio { audioPlayer.play() }
 
-        if targetOffset != 0, hasVideo, hasAudio {
-            beginWait(delta: targetOffset)
+        let effectiveOffset = targetOffset
+            + Double(audioDelayMs - videoDelayMs) / 1000.0
+        if effectiveOffset != 0, hasVideo, hasAudio {
+            beginWait(delta: effectiveOffset)
         }
     }
 
@@ -319,7 +399,8 @@ final class MatchEngine: ObservableObject {
     // MARK: - ضبط الإزاحة
 
     /// تعيين الإزاحة المطلوبة (-120...+120 ثانية) وتطبيق الفرق فوراً أثناء التشغيل.
-    func setOffset(_ seconds: Double) {
+    func setOffset(_ seconds: Double, source: OffsetSource = .manual) {
+        offsetSource = source
         let clamped = min(max(seconds.rounded(), -120), 120)
         // إن كان هناك انتظار جارٍ، احسب ما تحقق منه حتى الآن قبل إلغائه.
         settlePartialWait()
@@ -330,7 +411,8 @@ final class MatchEngine: ObservableObject {
             // أثناء الإيقاف تُحفظ الإزاحة وتُطبَّق عند التشغيل من الحافة الحية.
             return
         }
-        let delta = clamped - appliedOffset
+        let delayDiff = Double(audioDelayMs - videoDelayMs) / 1000.0
+        let delta = (clamped + delayDiff) - appliedOffset
         if delta != 0 {
             beginWait(delta: delta)
         }
@@ -533,25 +615,48 @@ final class MatchEngine: ObservableObject {
 
     // MARK: - إعدادات المباريات المحفوظة
 
+    /// حفظ «قناة مدمجة»: مصدرا الفيديو والصوت الحاليان وتأخير كل منهما
+    /// وإزاحة المزامنة. الاسم اختياري؛ إن تُرك فارغاً وُلّد من اسمي القناتين.
+    /// قنوات الاشتراك تُحفظ بمعرّفها واسمها فقط، لا برابطها الكامل.
     @discardableResult
-    func saveSetup(name: String, videoURL: String, audioURL: String) -> Bool {
-        let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+    func saveMergedChannel(id: UUID? = nil, name: String,
+                           videoURL: String, audioURL: String,
+                           videoDelayMs: Int, audioDelayMs: Int) -> Bool {
+        let videoRef = selectedVideoRef
+        let audioRef = selectedAudioRef
         let video = videoURL.trimmingCharacters(in: .whitespacesAndNewlines)
         let audio = audioURL.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmedName.isEmpty, !video.isEmpty, !audio.isEmpty else {
-            statusMessage = "للحفظ: اكتب اسماً للإعداد وتأكد أن رابطي الفيديو والصوت موجودان."
+        let hasVideoSource = videoRef != nil || !video.isEmpty
+        let hasAudioSource = audioRef != nil || !audio.isEmpty
+        guard hasVideoSource, hasAudioSource else {
+            statusMessage = "للحفظ: اختر قناة صورة وقناة صوت أولاً، أو ضع رابطيهما المباشرين."
             return false
         }
+        var trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmedName.isEmpty {
+            let videoLabel = videoRef?.channelName ?? videoName
+            let audioLabel = audioRef?.channelName ?? audioName
+            trimmedName = "\(videoLabel.isEmpty ? "صورة" : videoLabel) + \(audioLabel.isEmpty ? "صوت" : audioLabel)"
+        }
         let setup = MatchSetup(
+            id: id ?? UUID(),
             name: trimmedName,
-            videoURL: video,
-            audioURL: audio,
-            offsetSeconds: targetOffset
+            videoURL: videoRef == nil ? video : "",
+            audioURL: audioRef == nil ? audio : "",
+            offsetSeconds: targetOffset,
+            videoRef: videoRef,
+            audioRef: audioRef,
+            videoDelayMs: videoDelayMs,
+            audioDelayMs: audioDelayMs
         )
-        setups.removeAll { $0.name == trimmedName }
-        setups.insert(setup, at: 0)
+        if let id, let index = setups.firstIndex(where: { $0.id == id }) {
+            setups[index] = setup
+        } else {
+            setups.removeAll { $0.name == trimmedName }
+            setups.insert(setup, at: 0)
+        }
         persistSetups()
-        statusMessage = "تم حفظ إعداد «\(trimmedName)» مع إزاحة \(Int(targetOffset)) ثانية."
+        statusMessage = "تم حفظ القناة المدمجة «\(trimmedName)»."
         return true
     }
 
@@ -560,16 +665,21 @@ final class MatchEngine: ObservableObject {
         persistSetups()
     }
 
-    /// استعادة إعداد محفوظ: تحميل الرابطين وتعيين الإزاحة والتشغيل من الحافة الحية.
+    /// استعادة قناة مدمجة: حلّ مصدريها وتحميلهما وتطبيق التأخير والإزاحة.
     func applySetup(_ setup: MatchSetup) {
         cancelWait()
         targetOffset = min(max(setup.offsetSeconds.rounded(), -120), 120)
+        offsetSource = .manual
+        videoDelayMs = setup.effectiveVideoDelayMs
+        audioDelayMs = setup.effectiveAudioDelayMs
         appliedOffset = 0
-        let videoOK = load(kind: .video, urlString: setup.videoURL)
-        let audioOK = load(kind: .audio, urlString: setup.audioURL)
-        if videoOK, audioOK {
-            isPlaying = true
-            Task { await syncToLiveEdgeAndApplyOffset() }
+        Task {
+            let videoOK = await loadRef(setup.videoRef, fallbackURL: setup.videoURL, kind: .video)
+            let audioOK = await loadRef(setup.audioRef, fallbackURL: setup.audioURL, kind: .audio)
+            if videoOK, audioOK {
+                isPlaying = true
+                await syncToLiveEdgeAndApplyOffset()
+            }
         }
     }
 

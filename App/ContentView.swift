@@ -9,12 +9,27 @@ struct ContentView: View {
 
     @State private var videoURLText = ""
     @State private var audioURLText = ""
-    @State private var playlistURLText = ""
-    @State private var playlistKind: StreamKind = .video
     @State private var channelSearch = ""
-    @State private var setupName = ""
     @State private var sliderOffset: Double = 0
     @State private var isEditingOffset = false
+
+    // مصادر القنوات
+    @State private var newSourceKind: SourceKind = .xtream
+    @State private var newSourceName = ""
+    @State private var newSourceHost = ""
+    @State private var newSourceUsername = ""
+    @State private var newSourcePassword = ""
+    @State private var newSourcePlaylistURL = ""
+    @State private var selectedSourceId: UUID?
+    @State private var channelTab = 0
+    @State private var categoryFilter: String?
+
+    // محرر القناة المدمجة
+    @State private var showMergedEditor = false
+    @State private var editingSetupId: UUID?
+    @State private var mergedName = ""
+    @State private var mergedVideoDelayMs = 0
+    @State private var mergedAudioDelayMs = 0
 
     var body: some View {
         ScrollView {
@@ -23,10 +38,11 @@ struct ContentView: View {
                 playerCard
                 controlsCard
                 howToCard
+                sourcesCard
+                channelsCard
                 streamCard(kind: .video)
                 streamCard(kind: .audio)
                 syncCard
-                playlistCard
                 setupsCard
                 footerNote
             }
@@ -44,6 +60,9 @@ struct ContentView: View {
             if !isEditingOffset {
                 sliderOffset = newValue
             }
+        }
+        .sheet(isPresented: $showMergedEditor) {
+            mergedEditorSheet
         }
     }
 
@@ -156,9 +175,10 @@ struct ContentView: View {
     private var howToCard: some View {
         VStack(alignment: .leading, spacing: 6) {
             sectionTitle("طريقة الاستخدام")
-            Text("١ — ضع رابط قناة الفيديو المباشر (m3u8) ورابط صوت التعليق العربي، أو حمّلهما من قائمة M3U خاصة بك.")
-            Text("٢ — اضغط «تشغيل المباراة»؛ صوت القناة الأصلي مكتوم افتراضياً وتسمع التعليق العربي.")
-            Text("٣ — إن سبق التعليقُ الصورة أو تأخر عنها، قدّم أو أخّر من بطاقة المزامنة حتى يتطابقا.")
+            Text("١ — أضف مصدر قنواتك: اشتراك IPTV (Xtream) أو قائمة M3U باسم، ويمكنك إضافة مصادر متعددة.")
+            Text("٢ — من قائمة القنوات اختر القناة الأجنبية بزر «صورة» وقناة التعليق العربي بزر «صوت»، ولو من مصدرين مختلفين.")
+            Text("٣ — اضغط «تشغيل المباراة» ثم «مزامنة تلقائية»؛ وإن سبق التعليق الصورة أو تأخر، اضبط يدوياً حتى يتطابقا.")
+            Text("٤ — احفظ اختيارك «قناة مدمجة» باسم اختياري مع تأخير بدء كل مصدر، لاستعادتها بضغطة قبل كل مباراة.")
         }
         .font(.footnote)
         .foregroundStyle(.secondary)
@@ -277,8 +297,39 @@ struct ContentView: View {
             Text(offsetDescription(engine.targetOffset))
                 .font(.headline)
                 .foregroundStyle(.white)
-            Text("الإزاحة الحالية: \(Int(engine.targetOffset)) ثانية (من ‎-120‎ إلى ‎+120‎)")
+            Text("الإزاحة الحالية: \(Int(engine.targetOffset)) ثانية (من ‎-120‎ إلى ‎+120‎) — مصدرها: \(engine.offsetSource.title)")
                 .font(.footnote)
+                .foregroundStyle(.secondary)
+
+            Button {
+                engine.autoSync()
+            } label: {
+                if engine.isAutoSyncing {
+                    HStack {
+                        ProgressView()
+                        Text("جارٍ حساب المزامنة من توقيت البثين…")
+                    }
+                    .frame(maxWidth: .infinity)
+                } else {
+                    Label("مزامنة تلقائية", systemImage: "wand.and.stars")
+                        .frame(maxWidth: .infinity)
+                }
+            }
+            .buttonStyle(.borderedProminent)
+            .disabled(engine.isAutoSyncing || !engine.hasVideo || !engine.hasAudio)
+
+            Toggle("إعادة فحص تلقائية كل دقيقة وتصحيح الانحراف", isOn: $engine.autoRecheckEnabled)
+                .font(.subheadline)
+                .foregroundStyle(.white)
+
+            if let message = engine.autoSyncMessage {
+                Text(message)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+
+            Text("المزامنة التلقائية تعتمد على وسم التوقيت في البثين؛ إن غاب من مصدرك فالضبط اليدوي بالأسفل هو الحل، ويعمل فوق التلقائية للضبط الدقيق.")
+                .font(.caption)
                 .foregroundStyle(.secondary)
 
             Slider(value: $sliderOffset, in: -120...120, step: 1) { editing in
@@ -316,95 +367,273 @@ struct ContentView: View {
         .environment(\.layoutDirection, .leftToRight)
     }
 
-    // MARK: - القوائم والقنوات
+    // MARK: - مصادر القنوات
 
-    private var filteredChannels: [Channel] {
-        let query = channelSearch.trimmingCharacters(in: .whitespaces)
-        let all = engine.channels
-        guard !query.isEmpty else { return Array(all.prefix(200)) }
-        return Array(all.filter {
-            $0.name.localizedCaseInsensitiveContains(query)
-                || ($0.group?.localizedCaseInsensitiveContains(query) ?? false)
-        }.prefix(200))
-    }
-
-    private var playlistCard: some View {
+    private var sourcesCard: some View {
         VStack(alignment: .leading, spacing: 12) {
-            sectionTitle("قائمة قنوات M3U")
+            sectionTitle("مصادر القنوات")
 
-            Picker("نوع القائمة", selection: $playlistKind) {
-                ForEach(StreamKind.allCases) { kind in
+            if engine.sources.isEmpty {
+                Text("لا مصادر محفوظة بعد. أضف اشتراك IPTV أو قائمة M3U بالأسفل؛ يمكنك إضافة مصادر متعددة واختيار الصورة من مصدر والصوت من آخر.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            } else {
+                ForEach(engine.sources) { source in
+                    HStack(spacing: 8) {
+                        Button {
+                            selectedSourceId = source.id
+                            categoryFilter = nil
+                            if engine.channelsBySource[source.id] == nil {
+                                engine.loadChannels(for: source)
+                            }
+                        } label: {
+                            VStack(alignment: .leading, spacing: 2) {
+                                HStack(spacing: 6) {
+                                    Text(source.name)
+                                        .font(.subheadline.bold())
+                                        .foregroundStyle(.white)
+                                        .lineLimit(1)
+                                    if selectedSourceId == source.id {
+                                        Image(systemName: "checkmark.circle.fill")
+                                            .foregroundStyle(.green)
+                                    }
+                                }
+                                Text(sourceSubtitle(source))
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                                if let summary = engine.accountSummaryBySource[source.id] {
+                                    Text(summary)
+                                        .font(.caption2)
+                                        .foregroundStyle(.green)
+                                        .lineLimit(1)
+                                }
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        if engine.loadingSourceId == source.id {
+                            ProgressView()
+                        } else {
+                            Button {
+                                engine.loadChannels(for: source)
+                            } label: {
+                                Image(systemName: "arrow.clockwise")
+                            }
+                            .buttonStyle(.bordered)
+                        }
+                        Button(role: .destructive) {
+                            engine.deleteSource(source)
+                            if selectedSourceId == source.id { selectedSourceId = nil }
+                        } label: {
+                            Image(systemName: "trash")
+                        }
+                    }
+                }
+            }
+
+            Divider().overlay(Color.white.opacity(0.12))
+
+            Text("إضافة مصدر جديد")
+                .font(.subheadline.bold())
+                .foregroundStyle(.white)
+
+            Picker("نوع المصدر", selection: $newSourceKind) {
+                ForEach(SourceKind.allCases) { kind in
                     Text(kind.title).tag(kind)
                 }
             }
             .pickerStyle(.segmented)
 
-            HStack {
-                TextField("رابط قائمة M3U", text: $playlistURLText)
+            TextField("اسم المصدر (اختياري)، مثل: اشتراكي", text: $newSourceName)
+                .textFieldStyle(.roundedBorder)
+                .autocorrectionDisabled()
+
+            if newSourceKind == .xtream {
+                TextField("الخادم، مثل: http://example.com:8080", text: $newSourceHost)
                     .textFieldStyle(.roundedBorder)
                     .autocorrectionDisabled()
                     .textInputAutocapitalization(.never)
                     .environment(\.layoutDirection, .leftToRight)
-
-                Button {
-                    if let text = UIPasteboard.general.string {
-                        playlistURLText = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                TextField("اسم المستخدم", text: $newSourceUsername)
+                    .textFieldStyle(.roundedBorder)
+                    .autocorrectionDisabled()
+                    .textInputAutocapitalization(.never)
+                    .environment(\.layoutDirection, .leftToRight)
+                SecureField("كلمة المرور (تُحفظ في Keychain فقط)", text: $newSourcePassword)
+                    .textFieldStyle(.roundedBorder)
+                    .environment(\.layoutDirection, .leftToRight)
+            } else {
+                HStack {
+                    TextField("رابط قائمة M3U", text: $newSourcePlaylistURL)
+                        .textFieldStyle(.roundedBorder)
+                        .autocorrectionDisabled()
+                        .textInputAutocapitalization(.never)
+                        .environment(\.layoutDirection, .leftToRight)
+                    Button {
+                        if let text = UIPasteboard.general.string {
+                            newSourcePlaylistURL = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                        }
+                    } label: {
+                        Image(systemName: "doc.on.clipboard")
                     }
-                } label: {
-                    Image(systemName: "doc.on.clipboard")
+                    .buttonStyle(.bordered)
                 }
-                .buttonStyle(.bordered)
             }
 
             Button {
-                engine.loadPlaylist(urlString: playlistURLText, kind: playlistKind)
-            } label: {
-                if engine.isLoadingPlaylist {
-                    HStack {
-                        ProgressView()
-                        Text("جارٍ تحميل القائمة…")
-                    }
-                    .frame(maxWidth: .infinity)
-                } else {
-                    Label("تحميل القائمة", systemImage: "list.bullet")
-                        .frame(maxWidth: .infinity)
+                if engine.addSource(name: newSourceName, kind: newSourceKind,
+                                    host: newSourceHost, username: newSourceUsername,
+                                    password: newSourcePassword,
+                                    playlistURL: newSourcePlaylistURL) {
+                    selectedSourceId = engine.sources.last?.id
+                    newSourceName = ""
+                    newSourcePassword = ""
                 }
+            } label: {
+                Label("حفظ المصدر وتحميل قنواته", systemImage: "plus.circle")
+                    .frame(maxWidth: .infinity)
             }
             .buttonStyle(.borderedProminent)
-            .disabled(engine.isLoadingPlaylist)
 
-            if let message = engine.playlistMessage {
+            if let message = engine.sourceMessage {
                 Text(message)
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }
+        }
+        .cardStyle()
+    }
 
-            if !engine.channels.isEmpty {
-                TextField("ابحث في القنوات", text: $channelSearch)
-                    .textFieldStyle(.roundedBorder)
-                    .autocorrectionDisabled()
+    private func sourceSubtitle(_ source: IPTVSource) -> String {
+        var parts = [source.kind.title]
+        if let count = engine.channelCount(for: source) {
+            parts.append("\(count) قناة")
+        } else {
+            parts.append("لم تُحمَّل قنواته بعد")
+        }
+        return parts.joined(separator: " · ")
+    }
 
-                ForEach(filteredChannels) { channel in
-                    Button {
-                        setField(channel.url, kind: engine.playlistKind)
-                        engine.load(kind: engine.playlistKind, urlString: channel.url, name: channel.name)
-                    } label: {
-                        HStack(spacing: 8) {
-                            Image(systemName: engine.playlistKind == .video ? "tv" : "speaker.wave.2")
-                                .foregroundStyle(.secondary)
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(channel.name)
-                                    .font(.subheadline)
-                                    .foregroundStyle(.white)
-                                    .lineLimit(1)
-                                if let group = channel.group {
-                                    Text(group)
-                                        .font(.caption2)
-                                        .foregroundStyle(.secondary)
-                                        .lineLimit(1)
-                                }
+    // MARK: - متصفح القنوات
+
+    private var selectedSource: IPTVSource? {
+        if let selectedSourceId,
+           let source = engine.sources.first(where: { $0.id == selectedSourceId }) {
+            return source
+        }
+        return engine.sources.first
+    }
+
+    private var browsedChannels: [SourceChannel] {
+        guard let source = selectedSource else { return [] }
+        var all = engine.channelsBySource[source.id] ?? []
+        if let categoryFilter {
+            all = all.filter { $0.group == categoryFilter }
+        }
+        let query = channelSearch.trimmingCharacters(in: .whitespaces)
+        if !query.isEmpty {
+            all = all.filter {
+                $0.name.localizedCaseInsensitiveContains(query)
+                    || ($0.group?.localizedCaseInsensitiveContains(query) ?? false)
+            }
+        }
+        return Array(all.prefix(200))
+    }
+
+    private var channelsCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            sectionTitle("قنوات المصدر")
+
+            selectionSummary
+
+            if engine.sources.isEmpty {
+                Text("أضف مصدراً من البطاقة السابقة لتظهر قنواته هنا.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            } else {
+                Picker("المصدر", selection: Binding(
+                    get: { selectedSource?.id },
+                    set: { newValue in
+                        selectedSourceId = newValue
+                        categoryFilter = nil
+                        if let newValue,
+                           let source = engine.sources.first(where: { $0.id == newValue }),
+                           engine.channelsBySource[newValue] == nil {
+                            engine.loadChannels(for: source)
+                        }
+                    }
+                )) {
+                    ForEach(engine.sources) { source in
+                        Text(source.name).tag(Optional(source.id))
+                    }
+                }
+                .pickerStyle(.menu)
+
+                Picker("عرض القنوات", selection: $channelTab) {
+                    Text("الكل").tag(0)
+                    Text("المفضلة").tag(1)
+                    Text("مؤخراً").tag(2)
+                }
+                .pickerStyle(.segmented)
+
+                if channelTab == 0 {
+                    if let source = selectedSource,
+                       let categories = engine.categoriesBySource[source.id],
+                       !categories.isEmpty {
+                        Picker("التصنيف", selection: $categoryFilter) {
+                            Text("كل التصنيفات").tag(String?.none)
+                            ForEach(categories) { category in
+                                Text(category.name).tag(Optional(category.name))
                             }
-                            .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        .pickerStyle(.menu)
+                    }
+
+                    TextField("ابحث في القنوات", text: $channelSearch)
+                        .textFieldStyle(.roundedBorder)
+                        .autocorrectionDisabled()
+
+                    if let source = selectedSource,
+                       engine.channelsBySource[source.id] == nil {
+                        Button {
+                            engine.loadChannels(for: source)
+                        } label: {
+                            if engine.loadingSourceId == source.id {
+                                HStack {
+                                    ProgressView()
+                                    Text("جارٍ تحميل القنوات…")
+                                }
+                                .frame(maxWidth: .infinity)
+                            } else {
+                                Label("تحميل قنوات «\(source.name)»", systemImage: "arrow.down.circle")
+                                    .frame(maxWidth: .infinity)
+                            }
+                        }
+                        .buttonStyle(.bordered)
+                        .disabled(engine.loadingSourceId != nil)
+                    } else if browsedChannels.isEmpty {
+                        Text("لا قنوات مطابقة لبحثك أو تصنيفك.")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    } else {
+                        ForEach(browsedChannels) { channel in
+                            channelRow(channel)
+                        }
+                        Text("يظهر أول 200 قناة مطابقة؛ ضيّق البحث أو التصنيف للوصول لبقيتها.")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
+                } else {
+                    let saved = channelTab == 1 ? engine.favoriteChannels : engine.recentChannels
+                    if saved.isEmpty {
+                        Text(channelTab == 1
+                             ? "لا قنوات مفضلة بعد؛ اضغط نجمة أي قناة لإضافتها."
+                             : "لا قنوات حديثة بعد؛ اختر قناة وستظهر هنا.")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    } else {
+                        ForEach(saved) { item in
+                            savedChannelRow(item)
                         }
                     }
                 }
@@ -413,36 +642,138 @@ struct ContentView: View {
         .cardStyle()
     }
 
-    // MARK: - الإعدادات المحفوظة
+    private var selectionSummary: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 6) {
+                Image(systemName: engine.selectedVideoRef == nil ? "tv" : "checkmark.circle.fill")
+                    .foregroundStyle(engine.selectedVideoRef == nil ? .secondary : .green)
+                Text("قناة الصورة: \(engine.selectedVideoRef?.channelName ?? (engine.videoName.isEmpty ? "لم تُختر بعد" : engine.videoName))")
+                    .font(.subheadline)
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+            }
+            HStack(spacing: 6) {
+                Image(systemName: engine.selectedAudioRef == nil ? "speaker.wave.2" : "checkmark.circle.fill")
+                    .foregroundStyle(engine.selectedAudioRef == nil ? .secondary : .green)
+                Text("قناة الصوت: \(engine.selectedAudioRef?.channelName ?? (engine.audioName.isEmpty ? "لم تُختر بعد" : engine.audioName))")
+                    .font(.subheadline)
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+            }
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 10))
+    }
+
+    private func channelRow(_ channel: SourceChannel) -> some View {
+        let isVideo = engine.isSelected(channel, kind: .video)
+        let isAudio = engine.isSelected(channel, kind: .audio)
+        return HStack(spacing: 8) {
+            if isVideo || isAudio {
+                Image(systemName: "checkmark.circle.fill")
+                    .foregroundStyle(.green)
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                Text(channel.name)
+                    .font(.subheadline)
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+                if let group = channel.group {
+                    Text(group)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+                if isVideo || isAudio {
+                    Text(isVideo && isAudio ? "مختارة للصورة والصوت" : (isVideo ? "مختارة للصورة" : "مختارة للصوت"))
+                        .font(.caption2.bold())
+                        .foregroundStyle(.green)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            Button {
+                engine.toggleFavorite(channel)
+            } label: {
+                Image(systemName: engine.isFavorite(channel) ? "star.fill" : "star")
+                    .foregroundStyle(engine.isFavorite(channel) ? .yellow : .secondary)
+            }
+
+            Button("صورة") {
+                engine.selectChannel(channel, as: .video)
+            }
+            .buttonStyle(.bordered)
+            .tint(isVideo ? .green : nil)
+
+            Button("صوت") {
+                engine.selectChannel(channel, as: .audio)
+            }
+            .buttonStyle(.bordered)
+            .tint(isAudio ? .green : nil)
+        }
+    }
+
+    private func savedChannelRow(_ item: SavedChannel) -> some View {
+        let sourceName = engine.sources.first(where: { $0.id == item.sourceId })?.name ?? ""
+        return HStack(spacing: 8) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(item.name)
+                    .font(.subheadline)
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+                Text([item.group, sourceName.isEmpty ? nil : sourceName]
+                    .compactMap { $0 }.joined(separator: " · "))
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            Button("صورة") {
+                engine.selectSavedChannel(item, as: .video)
+            }
+            .buttonStyle(.bordered)
+
+            Button("صوت") {
+                engine.selectSavedChannel(item, as: .audio)
+            }
+            .buttonStyle(.bordered)
+        }
+    }
+
+    // MARK: - القنوات المدمجة المحفوظة
 
     private var setupsCard: some View {
         VStack(alignment: .leading, spacing: 12) {
-            sectionTitle("إعدادات مباريات محفوظة")
+            sectionTitle("القنوات المدمجة")
 
-            HStack {
-                TextField("اسم الإعداد، مثل: الدوري الإنجليزي", text: $setupName)
-                    .textFieldStyle(.roundedBorder)
-                Button("حفظ") {
-                    if engine.saveSetup(name: setupName, videoURL: videoURLText, audioURL: audioURLText) {
-                        setupName = ""
-                    }
-                }
-                .buttonStyle(.bordered)
-            }
-            Text("يحفظ رابطي الفيديو والصوت وإزاحة المزامنة الحالية على جهازك فقط، لاستعادتها بضغطة قبل المباراة.")
+            Text("قناة مدمجة تجمع قناة صورة وقناة صوت وتأخير بدء كل منهما وإزاحة المزامنة، لتشغيل مباراتك بضغطة واحدة.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
 
+            Button {
+                editingSetupId = nil
+                mergedName = ""
+                mergedVideoDelayMs = engine.videoDelayMs
+                mergedAudioDelayMs = engine.audioDelayMs
+                showMergedEditor = true
+            } label: {
+                Label("إنشاء قناة مدمجة من الاختيار الحالي", systemImage: "plus.rectangle.on.rectangle")
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.borderedProminent)
+
             if engine.setups.isEmpty {
-                Text("لا إعدادات محفوظة بعد.")
+                Text("لا قنوات مدمجة محفوظة بعد.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             } else {
                 ForEach(engine.setups) { setup in
                     HStack(spacing: 8) {
                         Button {
-                            videoURLText = setup.videoURL
-                            audioURLText = setup.audioURL
+                            if setup.videoRef == nil { videoURLText = setup.videoURL }
+                            if setup.audioRef == nil { audioURLText = setup.audioURL }
                             engine.applySetup(setup)
                         } label: {
                             VStack(alignment: .leading, spacing: 2) {
@@ -450,13 +781,26 @@ struct ContentView: View {
                                     .font(.subheadline.bold())
                                     .foregroundStyle(.white)
                                     .lineLimit(1)
-                                Text(offsetDescription(setup.offsetSeconds))
+                                Text(mergedSubtitle(setup))
                                     .font(.caption2)
                                     .foregroundStyle(.secondary)
-                                    .lineLimit(1)
+                                    .lineLimit(2)
                             }
                             .frame(maxWidth: .infinity, alignment: .leading)
                         }
+                        Button {
+                            editingSetupId = setup.id
+                            mergedName = setup.name
+                            mergedVideoDelayMs = setup.effectiveVideoDelayMs
+                            mergedAudioDelayMs = setup.effectiveAudioDelayMs
+                            if setup.videoRef == nil { videoURLText = setup.videoURL }
+                            if setup.audioRef == nil { audioURLText = setup.audioURL }
+                            engine.applySetup(setup)
+                            showMergedEditor = true
+                        } label: {
+                            Image(systemName: "pencil")
+                        }
+                        .buttonStyle(.bordered)
                         Button(role: .destructive) {
                             engine.deleteSetup(setup)
                         } label: {
@@ -469,12 +813,73 @@ struct ContentView: View {
         .cardStyle()
     }
 
-    private var footerNote: some View {
-        Text("«معلّق» لا يحتوي أي قنوات أو روابط مدمجة؛ كل البثوث من روابط تدخلها بنفسك.")
-            .font(.caption)
-            .foregroundStyle(.secondary)
-            .frame(maxWidth: .infinity, alignment: .center)
+    private func mergedSubtitle(_ setup: MatchSetup) -> String {
+        let video = setup.videoRef?.channelName ?? "رابط فيديو"
+        let audio = setup.audioRef?.channelName ?? "رابط صوت"
+        return "صورة: \(video) · صوت: \(audio) · تأخير الصورة \(setup.effectiveVideoDelayMs)ms · تأخير الصوت \(setup.effectiveAudioDelayMs)ms · \(offsetDescription(setup.offsetSeconds))"
     }
+
+    /// محرر إنشاء/تعديل قناة مدمجة: اسم اختياري وتأخير كل مصدر بالملي ثانية.
+    private var mergedEditorSheet: some View {
+        NavigationStack {
+            Form {
+                Section("القناة المدمجة") {
+                    TextField("الاسم (اختياري)", text: $mergedName)
+                    LabeledContent("قناة الصورة",
+                                   value: engine.selectedVideoRef?.channelName
+                                       ?? (engine.videoName.isEmpty ? "لم تُختر" : engine.videoName))
+                    LabeledContent("قناة الصوت",
+                                   value: engine.selectedAudioRef?.channelName
+                                       ?? (engine.audioName.isEmpty ? "لم تُختر" : engine.audioName))
+                    LabeledContent("إزاحة المزامنة",
+                                   value: "\(Int(engine.targetOffset)) ثانية (\(engine.offsetSource.title))")
+                }
+                Section("تأخير بدء كل مصدر") {
+                    delayRow(title: "تأخير الصورة", value: $mergedVideoDelayMs)
+                    delayRow(title: "تأخير الصوت", value: $mergedAudioDelayMs)
+                    Text("يُطبَّق عند بدء التشغيل والمزامنة، بخطوات 100 ملي ثانية، إضافة إلى إزاحة المزامنة بالثواني.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .navigationTitle(editingSetupId == nil ? "قناة مدمجة جديدة" : "تعديل القناة المدمجة")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("إلغاء") {
+                        showMergedEditor = false
+                    }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("حفظ") {
+                        engine.videoDelayMs = mergedVideoDelayMs
+                        engine.audioDelayMs = mergedAudioDelayMs
+                        if engine.saveMergedChannel(id: editingSetupId, name: mergedName,
+                                                    videoURL: videoURLText,
+                                                    audioURL: audioURLText,
+                                                    videoDelayMs: mergedVideoDelayMs,
+                                                    audioDelayMs: mergedAudioDelayMs) {
+                            showMergedEditor = false
+                        }
+                    }
+                }
+            }
+        }
+        .environment(\.layoutDirection, .rightToLeft)
+        .preferredColorScheme(.dark)
+    }
+
+    private func delayRow(title: String, value: Binding<Int>) -> some View {
+        HStack {
+            Text(title)
+            Spacer()
+            Text("\(value.wrappedValue) ms")
+                .foregroundStyle(.secondary)
+                .environment(\.layoutDirection, .leftToRight)
+            Stepper("", value: value, in: 0...120000, step: 100)
+                .labelsHidden()
+        }
+    }
+
 
     // MARK: - مساعدات
 

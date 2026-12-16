@@ -11,13 +11,14 @@ targets:
     platform: iOS
     deploymentTarget: "18.0"
     sources:
-      # Explicit source list for Moalliq 2.0.0 (matches only).
+      # Explicit source list for Moalliq 2.1.0 (matches only).
       # Removed and intentionally excluded: App/DubbingEngine.swift,
       # App/PiperVoice.swift, App/SubtitleParser.swift, App/PlayerEngine.swift
       - path: App/MoalliqApp.swift
       - path: App/ContentView.swift
       - path: App/MatchEngine.swift
       - path: App/Models.swift
+      - path: App/Subscription.swift
       - path: Assets.xcassets
     info:
       path: Info.plist
@@ -37,8 +38,8 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.moalliq.app
         PRODUCT_NAME: Moalliq
-        MARKETING_VERSION: "2.0.0"
-        CURRENT_PROJECT_VERSION: "3"
+        MARKETING_VERSION: "2.1.0"
+        CURRENT_PROJECT_VERSION: "4"
         SWIFT_VERSION: "5.0"
         TARGETED_DEVICE_FAMILY: "1"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
