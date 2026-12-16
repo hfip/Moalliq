@@ -164,6 +164,7 @@ extension ContentView {
                 Text(message)
                     .font(.footnote)
                     .foregroundStyle(.orange)
+                copyProblemLogButton
             }
         }
         .cardStyle()
@@ -638,29 +639,15 @@ extension ContentView {
         audioFilesSwitchSection
     }
 
-    /// أنواع ملفات الصوتيات المقبولة في منتقي الجهاز: قوائم M3U/M3U8
-    /// وملفات نصية وصوتية.
-    var audioFileContentTypes: [UTType] {
-        // أنواع واسعة عمداً: امتدادا m3u/m3u8 قد لا يكون لهما نوع
-        // معروف عند النظام فيُحجب الملف أو لا يفتح المنتقي أصلاً؛
-        // .item يسمح باختيار أي ملف، والتحقق الحقيقي بالامتداد
-        // والمحتوى يتم بعد الاختيار في المستورد برسالة عربية واضحة.
-        var types: [UTType] = [.item, .data, .audio, .plainText, .text]
-        for ext in ["m3u", "m3u8"] {
-            if let type = UTType(filenameExtension: ext, conformingTo: .data) {
-                types.append(type)
-            }
-        }
-        return types
-    }
-
-    /// فتح منتقي ملفات الصوتيات من جذر التطبيق. إن كنا داخل ورقة
-    /// تبديل الصوت أغلقناها أولاً ثم فتحنا المنتقي، وأعدنا فتح
+    /// فتح منتقي المستندات الأصلي من أعلى وحدة تحكم. إن كنا داخل
+    /// ورقة تبديل الصوت أغلقناها أولاً ثم فتحنا المنتقي، وأعدنا فتح
     /// الورقة بعد الاختيار أو الإلغاء حتى يرى المستخدم النتيجة.
     func openAudioFileImporter(fromSwitchSheet: Bool) {
         guard !engine.isImportingAudioFile else { return }
         reopenAudioSwitchAfterFileImport = fromSwitchSheet
         engine.audioFileMessage = nil
+        ProblemLog.shared.log("منتقي الملفات",
+                              fromSwitchSheet ? "طلب فتح المنتقي من ورقة تبديل الصوت" : "طلب فتح المنتقي من الإعدادات")
         if fromSwitchSheet {
             showAudioSwitch = false
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.55) {
@@ -671,31 +658,222 @@ extension ContentView {
         }
     }
 
-    /// نتيجة منتقي الملفات: اختيار يُستورد فوراً، وإلغاء أو فشل
-    /// له رسالة عربية واضحة بدل الصمت الذي كان يحدث.
-    func handleAudioFileImportResult(_ result: Result<[URL], Error>) {
+    func reopenAudioSwitchIfNeeded() {
         let reopen = reopenAudioSwitchAfterFileImport
         reopenAudioSwitchAfterFileImport = false
-        switch result {
-        case .success(let urls):
-            if let url = urls.first {
-                engine.importAudioFile(from: url)
-            } else {
-                engine.audioFileMessage = "لم يُختر أي ملف. اضغط «رفع ملف صوتيات من الجهاز» واختر ملف M3U/M3U8 أو ملفاً صوتياً."
-            }
-        case .failure(let error):
-            let nsError = error as NSError
-            if nsError.code == NSUserCancelledError {
-                engine.audioFileMessage = "أُلغي اختيار الملف. لم يُستورد شيء؛ اضغط الزر مرة أخرى إن أردت اختيار ملف صوتيات."
-            } else {
-                engine.audioFileMessage = "تعذّر فتح منتقي الملفات أو قراءة اختيارك. جرّب مرة أخرى، أو الصق رابط ملف الصوتيات بدل الرفع."
-            }
-        }
         if reopen {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) {
                 showAudioSwitch = true
             }
         }
+    }
+
+    func handleAudioDocumentPick(_ url: URL) {
+        engine.importAudioFile(from: url)
+        reopenAudioSwitchIfNeeded()
+    }
+
+    func handleAudioDocumentCancel() {
+        engine.audioFileMessage = "أُلغي اختيار الملف. لم يُستورد شيء؛ اضغط «استيراد ملف M3U» مرة أخرى، أو الصق محتوى الملف بدل رفعه."
+        reopenAudioSwitchIfNeeded()
+    }
+
+    func handleAudioDocumentError(_ message: String) {
+        engine.audioFileMessage = message
+        reopenAudioSwitchIfNeeded()
+    }
+
+    /// بديل احتياطي: لصق محتوى ملف الصوتيات نصاً إن تعذر المنتقي.
+    func openPasteAudioContent(fromSwitchSheet: Bool) {
+        reopenAudioSwitchAfterPaste = fromSwitchSheet
+        if fromSwitchSheet {
+            showAudioSwitch = false
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) {
+                showPasteAudioContent = true
+            }
+        } else {
+            showPasteAudioContent = true
+        }
+    }
+
+    var pasteAudioContentSheet: some View {
+        NavigationStack {
+            VStack(alignment: .leading, spacing: 12) {
+                Text("الصق محتوى ملف صوتيات M3U كاملاً، فيقرأه التطبيق ويحفظ كل صوتياته تلقائياً في «صوتياتي المحفوظة». المحتوى نفسه لا يُسجل في سجل المشاكل.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                TextField("اسم المكتبة (اختياري)", text: $pasteAudioContentName)
+                    .textFieldStyle(.roundedBorder)
+                    .autocorrectionDisabled()
+                TextEditor(text: $pasteAudioContentText)
+                    .font(.caption.monospaced())
+                    .frame(minHeight: 220)
+                    .padding(8)
+                    .background(Color.white.opacity(0.06),
+                                in: RoundedRectangle(cornerRadius: 12))
+                    .environment(\.layoutDirection, .leftToRight)
+                HStack(spacing: 8) {
+                    Button {
+                        if let text = UIPasteboard.general.string {
+                            pasteAudioContentText = text
+                        } else {
+                            engine.audioFileMessage = "الحافظة فارغة. انسخ محتوى ملف الصوتيات أولاً."
+                        }
+                    } label: {
+                        Label("لصق من الحافظة", systemImage: "doc.on.clipboard")
+                    }
+                    .buttonStyle(.bordered)
+                    Button {
+                        let text = pasteAudioContentText
+                        let name = pasteAudioContentName
+                        pasteAudioContentText = ""
+                        pasteAudioContentName = ""
+                        showPasteAudioContent = false
+                        engine.importAudioPlaylistText(text, name: name)
+                        if reopenAudioSwitchAfterPaste {
+                            reopenAudioSwitchAfterPaste = false
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) {
+                                showAudioSwitch = true
+                            }
+                        }
+                    } label: {
+                        Label("قراءة وحفظ كل الصوتيات", systemImage: "waveform.badge.plus")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(pasteAudioContentText
+                        .trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                        || engine.isImportingAudioFile)
+                }
+                if let message = engine.audioFileMessage {
+                    Text(message)
+                        .font(.footnote)
+                        .foregroundStyle(.orange)
+                }
+                Spacer()
+            }
+            .padding(16)
+            .background(Color.black.ignoresSafeArea())
+            .navigationTitle("لصق محتوى ملف صوتيات")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("إلغاء") {
+                        showPasteAudioContent = false
+                        if reopenAudioSwitchAfterPaste {
+                            reopenAudioSwitchAfterPaste = false
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) {
+                                showAudioSwitch = true
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        .environment(\.layoutDirection, .rightToLeft)
+        .preferredColorScheme(.dark)
+    }
+
+    /// صوتياتي المحفوظة: كل المكتبات وأصواتها بعدّاد حي وبحث،
+    /// واختيار صوت يبدّله فقط أثناء تشغيل الصورة.
+    var savedAudioVoicesSheet: some View {
+        NavigationStack {
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 14) {
+                    Text("\(engine.savedAudioVoicesCount) صوتاً محفوظاً في \(engine.audioLibraries.count) مكتبة، محلياً على هذا الجهاز. اختيار صوت يبدّل التعليق فقط دون إيقاف الصورة.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    HStack(spacing: 8) {
+                        Image(systemName: "magnifyingglass")
+                            .foregroundStyle(.secondary)
+                        TextField("ابحث بالاسم أو رقم الصوت", text: $savedVoiceSearch)
+                            .autocorrectionDisabled()
+                            .submitLabel(.search)
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 8)
+                    .background(Color.white.opacity(0.07),
+                                in: RoundedRectangle(cornerRadius: 10))
+                    if engine.audioLibraries.isEmpty {
+                        Text("لا صوتيات محفوظة بعد. استورد ملف M3U من الإعدادات أو الصق محتواه.")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+                    ForEach(engine.audioLibraries) { library in
+                        let voices = savedVoices(in: library)
+                        if !voices.isEmpty {
+                            HStack(spacing: 8) {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(library.name)
+                                        .font(.headline)
+                                        .foregroundStyle(.white)
+                                        .lineLimit(1)
+                                    Text("\(library.origin.title) · \(library.voices.count) صوتاً")
+                                        .font(.caption2)
+                                        .foregroundStyle(.secondary)
+                                }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                Button(role: .destructive) {
+                                    engine.deleteAudioLibrary(library)
+                                } label: {
+                                    Image(systemName: "trash")
+                                }
+                                .accessibilityLabel("حذف مكتبة \(library.name)")
+                            }
+                            ForEach(voices) { voice in
+                                audioVoiceRow(voice, library: library)
+                            }
+                            if voices.count < library.voices.count,
+                               savedVoiceSearch.trimmingCharacters(in: .whitespaces).isEmpty {
+                                Text("عرض أول \(voices.count) صوتاً؛ ابحث بالاسم أو الرقم للبقية.")
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                    if let message = engine.audioFileMessage {
+                        Text(message)
+                            .font(.footnote)
+                            .foregroundStyle(.orange)
+                    }
+                }
+                .padding(16)
+            }
+            .background(Color.black.ignoresSafeArea())
+            .navigationTitle("صوتياتي المحفوظة (\(engine.savedAudioVoicesCount) صوتاً)")
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("إغلاق") { showSavedAudioVoices = false }
+                }
+            }
+        }
+        .environment(\.layoutDirection, .rightToLeft)
+        .preferredColorScheme(.dark)
+    }
+
+    /// أصوات مكتبة مطابقة لبحث الصوتيات المحفوظة، بحد عرض 200.
+    func savedVoices(in library: AudioFileLibrary) -> [AudioVoice] {
+        let query = normalizedSwitchQuery(savedVoiceSearch)
+        guard !query.isEmpty else { return Array(library.voices.prefix(200)) }
+        let isNumber = query.allSatisfy { $0.isNumber }
+        return Array(library.voices.filter { voice in
+            voice.name.localizedCaseInsensitiveContains(query)
+                || (voice.group?.localizedCaseInsensitiveContains(query) ?? false)
+                || (isNumber && String(voice.number).hasPrefix(query))
+        }.prefix(200))
+    }
+
+    /// زر نسخ سجل المشاكل السريع عند ظهور خطأ.
+    var copyProblemLogButton: some View {
+        Button {
+            UIPasteboard.general.string = ProblemLog.shared.copyText()
+            problemLogCopied = true
+            ProblemLog.shared.log("سجل المشاكل", "نسخ المستخدم السجل من زر سريع")
+        } label: {
+            Label(problemLogCopied ? "نُسخ سجل المشاكل" : "نسخ سجل المشاكل",
+                  systemImage: problemLogCopied ? "checkmark.circle.fill" : "doc.on.doc")
+                .font(.caption.bold())
+        }
+        .buttonStyle(.bordered)
     }
 
     /// ملفات الصوتيات في خطوة اختيار مصدر الصوت: رفع من الجهاز أو
@@ -721,12 +899,40 @@ extension ContentView {
                 }
                 .frame(maxWidth: .infinity)
             } else {
-                Label("رفع ملف صوتيات من الجهاز", systemImage: "folder.badge.plus")
+                Label("استيراد ملف M3U من الجوال", systemImage: "folder.badge.plus")
                     .frame(maxWidth: .infinity)
             }
         }
         .buttonStyle(.borderedProminent)
         .disabled(engine.isImportingAudioFile)
+
+        HStack(spacing: 8) {
+            Button {
+                engine.saveAllAudioLibraries()
+            } label: {
+                Label("حفظ كل صوتيات ملف", systemImage: "tray.and.arrow.down.fill")
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.bordered)
+            Button {
+                openPasteAudioContent(fromSwitchSheet: true)
+            } label: {
+                Label("لصق محتوى الملف", systemImage: "doc.on.clipboard")
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.bordered)
+        }
+        Button {
+            showAudioSwitch = false
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) {
+                showSavedAudioVoices = true
+            }
+        } label: {
+            Label("صوتياتي المحفوظة (\(engine.savedAudioVoicesCount) صوتاً)",
+                  systemImage: "waveform")
+                .frame(maxWidth: .infinity)
+        }
+        .buttonStyle(.bordered)
 
         HStack(spacing: 8) {
             TextField("رابط ملف صوتيات أو رابط صوت مفرد", text: $audioFileLinkText)
@@ -760,6 +966,7 @@ extension ContentView {
             Text(message)
                 .font(.footnote)
                 .foregroundStyle(.secondary)
+            copyProblemLogButton
         }
 
         if !engine.audioLibraries.isEmpty {
@@ -923,6 +1130,7 @@ extension ContentView {
             Button {
                 if engine.switchAudio(to: voice, in: library) {
                     showAudioSwitch = false
+                    showSavedAudioVoices = false
                 }
             } label: {
                 Label("صوت", systemImage: "speaker.wave.2.fill")

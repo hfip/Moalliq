@@ -11,11 +11,12 @@ enum AppTab: Hashable {
     case settings
 }
 
-/// جذر واجهة «معلّق» 3.1.5: تطبيق IPTV مباريات بدوك سفلي من خمسة
+/// جذر واجهة «معلّق» 3.1.6: تطبيق IPTV مباريات بدوك سفلي من خمسة
 /// تبويبات، كل صفحة لغرضها، بدل الصفحة الواحدة المكدّسة سابقاً.
 /// كل الروابط والمصادر يدخلها المستخدم بنفسه؛ لا قنوات مدمجة.
 struct ContentView: View {
     @StateObject var engine = MatchEngine()
+    @ObservedObject var problemLog = ProblemLog.shared
 
     @State var selectedTab: AppTab = .matches
 
@@ -74,6 +75,15 @@ struct ContentView: View {
     @State var audioVoiceSearchTask: Task<Void, Never>?
     @State var audioTokenText = ""
     @State var audioTokenParameterText = ""
+    // بديل لصق محتوى الملف وقائمة الصوتيات المحفوظة وسجل المشاكل
+    @State var showPasteAudioContent = false
+    @State var pasteAudioContentText = ""
+    @State var pasteAudioContentName = ""
+    @State var reopenAudioSwitchAfterPaste = false
+    @State var showSavedAudioVoices = false
+    @State var savedVoiceSearch = ""
+    @State var confirmClearProblemLog = false
+    @State var problemLogCopied = false
 
     // محرر القناة المدمجة
     @State var showMergedEditor = false
@@ -145,6 +155,7 @@ struct ContentView: View {
                  subtitle: "المصادر والاشتراكات والتشغيل والبيانات وحول التطبيق.") {
                 sourcesCard
                 audioFilesCard
+                problemLogCard
                 playbackSettingsCard
                 dataSettingsCard
                 aboutCard
@@ -181,10 +192,20 @@ struct ContentView: View {
         .sheet(isPresented: $showAudioSwitch) {
             audioSwitchSheet
         }
-        .fileImporter(isPresented: $showAudioFileImporter,
-                      allowedContentTypes: audioFileContentTypes,
-                      allowsMultipleSelection: false) { result in
-            handleAudioFileImportResult(result)
+        .background(
+            AudioDocumentPicker(
+                isPresented: $showAudioFileImporter,
+                onPick: { url in handleAudioDocumentPick(url) },
+                onCancel: { handleAudioDocumentCancel() },
+                onError: { message in handleAudioDocumentError(message) }
+            )
+            .frame(width: 0, height: 0)
+        )
+        .sheet(isPresented: $showPasteAudioContent) {
+            pasteAudioContentSheet
+        }
+        .sheet(isPresented: $showSavedAudioVoices) {
+            savedAudioVoicesSheet
         }
         .fullScreenCover(isPresented: $showFullScreenPlayer) {
             ZStack(alignment: .topLeading) {
@@ -231,6 +252,16 @@ struct ContentView: View {
             }
         } message: {
             Text(engine.connectionWarning?.message ?? "")
+        }
+        .confirmationDialog("مسح سجل المشاكل؟", isPresented: $confirmClearProblemLog,
+                            titleVisibility: .visible) {
+            Button("مسح السجل", role: .destructive) {
+                ProblemLog.shared.clear()
+                problemLogCopied = false
+            }
+            Button("إلغاء", role: .cancel) {}
+        } message: {
+            Text("سيُحذف سجل الأحداث المحلي المنقّح من هذا الجهاز.")
         }
         .confirmationDialog("مسح آخر الروابط؟", isPresented: $confirmClearRecents,
                             titleVisibility: .visible) {

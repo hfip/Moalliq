@@ -193,36 +193,67 @@ extension ContentView {
         return parts.joined(separator: " · ")
     }
 
-    /// إدارة مكتبات الصوتيات المستوردة: عرض وحذف، والاستيراد من
-    /// ورقة «تبديل الصوت» أثناء التشغيل.
+    /// مصدر ملف خارجي من الجوال كما في لقطة المستخدم: استيراد ملف
+    /// M3U فيحفظ التطبيق كل صوتياته تلقائياً في «صوتياتي المحفوظة»
+    /// بعدّاد حي، مع بديل لصق المحتوى إن تعذر منتقي الملفات.
     var audioFilesCard: some View {
         VStack(alignment: .leading, spacing: 12) {
-            sectionTitle("ملفات الصوتيات")
-            Text("ملفات صوتيات رفعتها من جهازك أو استوردتها برابط، بأصواتها المستخرجة بأسمائها. محفوظة محلياً على هذا الجهاز حتى لا تعيد الرفع كل مرة، والاستيراد من هنا أو من زر «تبديل الصوت» في المشغّل.")
+            sectionTitle("مصدر ملف خارجي من الجوال")
+            Text("اختر ملف صوتيات وسيحفظ التطبيق كل الصوتيات اللي داخله تلقائياً في «صوتياتي المحفوظة»، دون ما يطلب منك اختيار واحد وقت الاستيراد. بعدها وقت ما تبغى تختار صوت التعليق تختار منها. وملف M3U للقنوات يصبح مصدر قنوات محفوظاً من قسم المصادر.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
             Text("تنبيه خصوصية: روابط ملفات الصوتيات قد تحمل رموز وصول، فلا تشاركها. لا تُعرض كاملة في الواجهة، وتُحفظ محلياً فقط.")
                 .font(.caption2)
                 .foregroundStyle(.orange)
 
-            // الاستيراد متاح من الإعدادات أيضاً، ومنتقي الملفات هنا
-            // يُقدَّم من جذر التطبيق مباشرة بلا ورقة فوق ورقة.
-            Button {
-                openAudioFileImporter(fromSwitchSheet: false)
-            } label: {
-                if engine.isImportingAudioFile {
-                    HStack(spacing: 8) {
-                        ProgressView()
-                        Text("جارٍ قراءة ملف الصوتيات…")
+            HStack(spacing: 8) {
+                Button {
+                    openAudioFileImporter(fromSwitchSheet: false)
+                } label: {
+                    if engine.isImportingAudioFile {
+                        HStack(spacing: 8) {
+                            ProgressView()
+                            Text("جارٍ قراءة الملف…")
+                        }
+                        .frame(maxWidth: .infinity)
+                    } else {
+                        Label("استيراد ملف M3U", systemImage: "folder.badge.plus")
+                            .frame(maxWidth: .infinity)
                     }
-                    .frame(maxWidth: .infinity)
-                } else {
-                    Label("رفع ملف صوتيات من الجهاز", systemImage: "folder.badge.plus")
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(engine.isImportingAudioFile)
+
+                Button {
+                    engine.saveAllAudioLibraries()
+                } label: {
+                    Label("حفظ كل صوتيات ملف", systemImage: "tray.and.arrow.down.fill")
                         .frame(maxWidth: .infinity)
                 }
+                .buttonStyle(.bordered)
+                .disabled(engine.isImportingAudioFile)
+            }
+
+            Button {
+                showSavedAudioVoices = true
+            } label: {
+                Label("صوتياتي المحفوظة (\(engine.savedAudioVoicesCount) صوتاً)",
+                      systemImage: "waveform")
+                    .frame(maxWidth: .infinity)
             }
             .buttonStyle(.borderedProminent)
-            .disabled(engine.isImportingAudioFile)
+            .tint(MoalliqTheme.pink)
+
+            Button {
+                openPasteAudioContent(fromSwitchSheet: false)
+            } label: {
+                Label("لصق محتوى الملف بدل رفعه", systemImage: "doc.on.clipboard")
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.bordered)
+            Text("إن لم يفتح منتقي الملفات أو لم يظهر ملفك فيه، انسخ محتوى ملف M3U والصقه هنا فيقرأه التطبيق ويحفظ كل صوتياته.")
+                .font(.caption2)
+                .foregroundStyle(.secondary)
 
             HStack(spacing: 8) {
                 TextField("رابط ملف صوتيات أو رابط صوت مفرد", text: $audioFileLinkText)
@@ -281,6 +312,63 @@ extension ContentView {
                 Text(message)
                     .font(.footnote)
                     .foregroundStyle(.secondary)
+                copyProblemLogButton
+            }
+        }
+        .cardStyle()
+    }
+
+    /// سجل المشاكل: أحداث محلية منقّحة بلا كلمات مرور أو توكنات أو
+    /// روابط كاملة، ينسخها المستخدم ويرسلها عند أي خطأ.
+    var problemLogCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            sectionTitle("سجل المشاكل")
+            Text("سجل محلي منقّح لأحداث الاستيراد والتشغيل وتبديل الصوت والمزامنة، بلا كلمات مرور ولا توكنات ولا روابط كاملة؛ المضيف فقط عند الحاجة. إن واجهت خطأ انسخ السجل وأرسله كما هو.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+
+            HStack(spacing: 8) {
+                Button {
+                    UIPasteboard.general.string = ProblemLog.shared.copyText()
+                    problemLogCopied = true
+                    ProblemLog.shared.log("سجل المشاكل", "نسخ المستخدم السجل من الإعدادات")
+                } label: {
+                    Label(problemLogCopied ? "نُسخ السجل" : "نسخ السجل",
+                          systemImage: problemLogCopied ? "checkmark.circle.fill" : "doc.on.doc")
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderedProminent)
+
+                ShareLink(item: problemLog.copyText()) {
+                    Label("مشاركة السجل", systemImage: "square.and.arrow.up")
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.bordered)
+
+                Button(role: .destructive) {
+                    confirmClearProblemLog = true
+                } label: {
+                    Label("مسح", systemImage: "trash")
+                }
+                .buttonStyle(.bordered)
+                .disabled(problemLog.entries.isEmpty)
+            }
+
+            if problemLog.entries.isEmpty {
+                Text("لا أحداث مسجلة بعد. ستظهر هنا أحداث الاستيراد والتشغيل والأخطاء.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            } else {
+                Text("آخر \(min(problemLog.entries.count, 50)) حدثاً من \(problemLog.entries.count):")
+                    .font(.caption.bold())
+                    .foregroundStyle(.white)
+                ForEach(Array(problemLog.entries.suffix(50).reversed())) { entry in
+                    Text(entry.line)
+                        .font(.caption2.monospaced())
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .textSelection(.enabled)
+                }
             }
         }
         .cardStyle()
@@ -378,7 +466,8 @@ extension ContentView {
             Text("٥ — احفظ اختيارك «قناة مدمجة» باسم اختياري مع تأخير بدء كل مصدر، لاستعادتها بضغطة قبل كل مباراة.")
             Text("٦ — أو من «مباريات اليوم»: حمّل دليل اشتراكك، افتح المباراة، واختر قناة الصورة وقناة الصوت من القنوات الناقلة بأرقامها.")
             Text("٧ — أثناء تشغيل الصورة من الاشتراك الأول اضغط «تبديل الصوت»: تظهر اشتراكاتك أولاً، اختر الاشتراك الثاني فتظهر قنواته، وابحث بالاسم أو رقم القناة ثم اضغط «صوت»؛ تُضاف القناة صوتاً فقط دون إيقاف الصورة.")
-            Text("٨ — أو من ورقة «تبديل الصوت» ارفع ملف صوتيات من جهازك أو الصق رابط ملف صوتيات M3U/M3U8، فيعرض التطبيق أصواته بأسمائها (صوت 1، صوت 2 وهكذا إن غابت الأسماء)، وابحث بالاسم أو الرقم واختر صوتاً للتعليق فقط. المكتبات المستوردة محفوظة محلياً وتُدار من قسم «ملفات الصوتيات» في الإعدادات. وإن احتاجت روابط ملفاتك توكناً، ضع توكنك الخاص في مربع التوكن هناك؛ يُحفظ في Keychain ويُطبَّق على روابط الصوتيات فقط، ولا تشاركه.")
+            Text("٨ — أو من «مصدر ملف خارجي من الجوال» في الإعدادات أو ورقة «تبديل الصوت» استورد ملف M3U من جهازك، فيحفظ التطبيق كل صوتياته تلقائياً في «صوتياتي المحفوظة» بعدّادها، أو الصق محتوى الملف إن تعذر المنتقي، أو الصق رابط ملف صوتيات. ابحث بالاسم أو الرقم واختر صوتاً للتعليق فقط. وإن احتاجت روابط ملفاتك توكناً، ضع توكنك الخاص في مربع التوكن هناك؛ يُحفظ في Keychain ويُطبَّق على روابط الصوتيات فقط، ولا تشاركه.")
+            Text("٩ — إن واجهت أي خطأ، افتح «سجل المشاكل» في الإعدادات وانسخ السجل وأرسله؛ هو منقّح بلا كلمات مرور أو توكنات أو روابط كاملة.")
         }
         .font(.footnote)
         .foregroundStyle(.secondary)
@@ -547,7 +636,7 @@ extension ContentView {
         switch (version, build) {
         case let (version?, build?): return "\(version) (\(build))"
         case let (version?, nil): return version
-        default: return "3.1.5"
+        default: return "3.1.6"
         }
     }
 }

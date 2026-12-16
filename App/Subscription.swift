@@ -112,6 +112,8 @@ extension MatchEngine {
         } else {
             sourceMessage = nil
         }
+        ProblemLog.shared.log("مصادر",
+                              "أُضيف مصدر من نوع \(source.kind.title)، مضيف \(ProblemLog.hostOnly(source.host ?? source.playlistURL ?? ""))")
         loadChannels(for: source)
         return true
     }
@@ -171,10 +173,15 @@ extension MatchEngine {
                     try await loadM3UChannels(source: source)
                 }
                 let count = channelsBySource[source.id]?.count ?? 0
+                ProblemLog.shared.log("مصادر",
+                                      "حُمّلت قنوات مصدر من نوع \(source.kind.title): \(count) قناة")
                 sourceMessage = "«\(source.name)»: تم تحميل \(count) قناة."
             } catch let error as SourceError {
+                ProblemLog.shared.log("مصادر", "فشل تحميل قنوات مصدر: \(error.text)")
                 sourceMessage = error.text
             } catch {
+                ProblemLog.shared.log("مصادر",
+                                      "فشل تحميل قنوات مصدر: \(ProblemLog.errorCode(error))")
                 sourceMessage = "تعذّر تحميل قنوات «\(source.name)». تأكد من الاتصال والبيانات ثم حاول مرة أخرى."
             }
         }
@@ -360,7 +367,7 @@ extension MatchEngine {
                           tooLargeMessage: String) async throws -> Data {
         var request = URLRequest(url: url)
         request.timeoutInterval = timeout
-        request.setValue("Moalliq/3.1.5", forHTTPHeaderField: "User-Agent")
+        request.setValue("Moalliq/3.1.6", forHTTPHeaderField: "User-Agent")
         let (data, response) = try await URLSession.shared.data(for: request)
         if let http = response as? HTTPURLResponse {
             if http.statusCode == 401 || http.statusCode == 403 {
@@ -408,6 +415,8 @@ extension MatchEngine {
         let ref = ChannelRef(sourceId: channel.sourceId, channelKey: channel.key,
                              channelName: channel.name, directURL: nil)
         // لا يُحفظ الرابط في آخر الروابط لأنه قد يحتوي كلمة المرور.
+        ProblemLog.shared.log("تبديل الصوت",
+                              "اختيار قناة \(kind == .video ? "صورة" : "صوت") من مصدر \(source.kind.title)، مضيف \(ProblemLog.hostOnly(url))")
         if load(kind: kind, urlString: url, name: channel.name,
                 rememberLink: false, ref: ref, afterLoad: afterLoad) {
             rememberRecentChannel(channel)
@@ -515,6 +524,7 @@ extension MatchEngine {
             let videoDate = await videoEdge
             let audioDate = await audioEdge
             guard let videoDate, let audioDate else {
+                ProblemLog.shared.log("مزامنة", "مزامنة تلقائية تعذّرت: لا وسم توقيت في أحد البثين")
                 autoSyncMessage = "أحد المصدرين لا يبث وسم توقيت (EXT-X-PROGRAM-DATE-TIME)، فلا يمكن حساب المزامنة تلقائياً. استخدم الضبط اليدوي بالأسفل."
                 return
             }
@@ -523,6 +533,7 @@ extension MatchEngine {
             let clamped = min(max(desired.rounded(), -120), 120)
             setTargetOffsetValue(clamped)
             setOffsetSource(.automatic)
+            ProblemLog.shared.log("مزامنة", "مزامنة تلقائية نجحت، إزاحة \(Int(clamped)) ثانية")
             autoSyncMessage = "تمت المزامنة التلقائية: إزاحة \(Int(clamped)) ثانية بناء على توقيت البثين. اضبط يدوياً إن لزم."
             resyncApplyingDelays()
         }

@@ -44,11 +44,13 @@ struct AudioVoice: Identifiable, Codable, Equatable {
 enum AudioLibraryOrigin: String, Codable {
     case file
     case link
+    case pasted
 
     var title: String {
         switch self {
         case .file: return "ملف من الجهاز"
         case .link: return "رابط ملف صوتيات"
+        case .pasted: return "محتوى ملصوق"
         }
     }
 }
@@ -619,6 +621,27 @@ enum AudioLibraryImporter {
             "هذا الملف ليس قائمة صوتيات (M3U/M3U8) ولا ملفاً صوتياً مدعوماً.")
     }
 
+    /// استيراد محتوى قائمة لصقه المستخدم نصاً، بديلاً احتياطياً إن
+    /// تعذر منتقي الملفات. المحتوى نفسه لا يُحفظ ولا يُسجل، فقط
+    /// الأصوات المستخرجة بروابطها محلياً كما في استيراد الملف.
+    static func importPastedText(_ text: String, name: String) throws -> AudioFileLibrary {
+        let data = Data(text.utf8)
+        guard data.count <= AudioPlaylistParser.maxPlaylistBytes else {
+            throw AudioLibraryError.message(
+                "المحتوى الملصوق أكبر من الحد المسموح (8 ميغابايت).")
+        }
+        let voices = AudioPlaylistParser.parse(text: text, baseURL: nil)
+        guard !voices.isEmpty else {
+            throw AudioLibraryError.message(
+                "لم أجد أصواتاً في المحتوى الملصوق. الصق محتوى ملف M3U كاملاً بأسطر #EXTINF وروابط الأصوات.")
+        }
+        let cleanName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        return AudioFileLibrary(
+            id: UUID(),
+            name: cleanName.isEmpty ? "صوتيات ملصوقة" : cleanName,
+            origin: .pasted, importedAt: Date(), voices: voices)
+    }
+
     /// استيراد رابط أدخله المستخدم: قد يكون قائمة صوتيات M3U/M3U8
     /// فيها أصوات كثيرة، أو رابط بث صوت مفرد بلا امتداد مع معامل
     /// توكن في استعلامه. لا ننزّل البث كله: نفحص نوع المحتوى وأول
@@ -632,18 +655,27 @@ enum AudioLibraryImporter {
                                                parameter: tokenParameter)
         var request = URLRequest(url: fetchURL)
         request.timeoutInterval = 20
-        request.setValue("Moalliq/3.1.5", forHTTPHeaderField: "User-Agent")
+        request.setValue("Moalliq/3.1.6", forHTTPHeaderField: "User-Agent")
         request.setValue("application/vnd.apple.mpegurl, audio/*, text/plain, */*",
                          forHTTPHeaderField: "Accept")
 
+        ProblemLog.shared.log("استيراد رابط صوتيات",
+                              "بدء فحص رابط من مضيف \(ProblemLog.hostOnly(url))")
         let probe: LinkProbeResult
         do {
             probe = try await LinkProbeFetcher.fetch(request: request)
         } catch {
+            ProblemLog.shared.log("استيراد رابط صوتيات",
+                                  "فشل الوصول لمضيف \(ProblemLog.hostOnly(url)): \(ProblemLog.errorCode(error))")
             throw AudioLibraryError.message(
                 "تعذّر الوصول إلى رابط الصوتيات. تأكد من اتصالك ومن صحة الرابط ثم حاول مرة أخرى.")
         }
 
+        if let http = probe.response as? HTTPURLResponse {
+            ProblemLog.shared.log(
+                "استيراد رابط صوتيات",
+                "رد مضيف \(ProblemLog.hostOnly(url)): HTTP \(http.statusCode)، نوع المحتوى \(probe.response.mimeType ?? "غير معلن")، بايتات الفحص \(probe.data.count)")
+        }
         if let http = probe.response as? HTTPURLResponse,
            !(200...299).contains(http.statusCode) {
             if http.statusCode == 401 || http.statusCode == 403 {
@@ -781,8 +813,17 @@ extension MatchEngine {
     }
 
     /// رفع ملف صوتيات من الجهاز: قراءة ونسخ وتحليل خارج الخيط الرئيسي.
+    /// مجموع الأصوات المحفوظة في كل المكتبات، لعدّاد «صوتياتي المحفوظة».
+    var savedAudioVoicesCount: Int {
+        audioLibraries.reduce(0) { $0 + $1.voices.count }
+    }
+
     func importAudioFile(from url: URL) {
         guard !isImportingAudioFile else { return }
+        let ext = url.pathExtension.lowercased()
+        let size = (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0
+        ProblemLog.shared.log("استيراد ملف صوتيات",
+                              "بدء قراءة ملف بامتداد \(ext.isEmpty ? "بلا امتداد" : ext) وحجم \(size) بايت")
         isImportingAudioFile = true
         audioFileMessage = nil
         // وصول آمن يُمسك من لحظة الاختيار حتى ينتهي النسخ والقراءة،
@@ -799,8 +840,11 @@ extension MatchEngine {
                 }.value
                 addAudioLibrary(library)
             } catch let error as AudioLibraryError {
+                ProblemLog.shared.log("استيراد ملف صوتيات", "فشل: \(error.text)")
                 audioFileMessage = error.text
             } catch {
+                ProblemLog.shared.log("استيراد ملف صوتيات",
+                                      "فشل غير متوقع: \(ProblemLog.errorCode(error))")
                 audioFileMessage = "تعذّر استيراد ملف الصوتيات. تأكد من الملف ثم حاول مرة أخرى."
             }
         }
@@ -812,6 +856,7 @@ extension MatchEngine {
         guard let url = URL(string: trimmed),
               let scheme = url.scheme?.lowercased(),
               scheme == "http" || scheme == "https" else {
+            ProblemLog.shared.log("استيراد رابط صوتيات", "رابط غير صالح الصيغة")
             audioFileMessage = "رابط ملف الصوتيات غير صالح. الصق رابط M3U/M3U8 يبدأ بـ http أو https."
             return
         }
@@ -826,11 +871,60 @@ extension MatchEngine {
                     tokenParameter: audioTokenParameterName)
                 addAudioLibrary(library)
             } catch let error as AudioLibraryError {
+                ProblemLog.shared.log("استيراد رابط صوتيات", "فشل: \(error.text)")
                 audioFileMessage = error.text
             } catch {
+                ProblemLog.shared.log("استيراد رابط صوتيات",
+                                      "فشل غير متوقع: \(ProblemLog.errorCode(error))")
                 audioFileMessage = "تعذّر استيراد ملف الصوتيات من الرابط. حاول مرة أخرى."
             }
         }
+    }
+
+    /// لصق محتوى ملف صوتيات نصاً: بديل احتياطي إن تعذر منتقي
+    /// الملفات. المحتوى لا يُسجل في سجل المشاكل أبداً، فقط عدد
+    /// حروفه والأصوات المستخرجة.
+    func importAudioPlaylistText(_ text: String, name: String = "") {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            audioFileMessage = "الصق محتوى ملف الصوتيات أولاً، أو اضغط «لصق من الحافظة»."
+            return
+        }
+        guard !isImportingAudioFile else { return }
+        isImportingAudioFile = true
+        audioFileMessage = nil
+        ProblemLog.shared.log("لصق محتوى صوتيات",
+                              "بدء تحليل محتوى ملصوق من \(trimmed.count) حرفاً")
+        Task {
+            defer { isImportingAudioFile = false }
+            do {
+                let library = try await Task.detached(priority: .userInitiated) {
+                    try AudioLibraryImporter.importPastedText(trimmed, name: name)
+                }.value
+                addAudioLibrary(library)
+            } catch let error as AudioLibraryError {
+                ProblemLog.shared.log("لصق محتوى صوتيات", "فشل: \(error.text)")
+                audioFileMessage = error.text
+            } catch {
+                ProblemLog.shared.log("لصق محتوى صوتيات",
+                                      "فشل غير متوقع: \(ProblemLog.errorCode(error))")
+                audioFileMessage = "تعذّر قراءة المحتوى الملصوق. الصق محتوى ملف M3U كاملاً وحاول مرة أخرى."
+            }
+        }
+    }
+
+    /// حفظ كل صوتيات المكتبات المستوردة محلياً دفعة واحدة وتأكيد
+    /// عددها، كما في زر «حفظ كل صوتيات ملف». الاستيراد نفسه يحفظ
+    /// تلقائياً، وهذا الزر يعيد الحفظ ويطمئن المستخدم بالعدّاد.
+    func saveAllAudioLibraries() {
+        guard !audioLibraries.isEmpty else {
+            audioFileMessage = "لا صوتيات لحفظها بعد. استورد ملف M3U أولاً فيُحفظ كل ما فيه تلقائياً."
+            return
+        }
+        AudioLibraryStore.save(audioLibraries)
+        ProblemLog.shared.log("حفظ الصوتيات",
+                              "حُفظت \(audioLibraries.count) مكتبة فيها \(savedAudioVoicesCount) صوتاً")
+        audioFileMessage = "حُفظت كل صوتياتك المحفوظة: \(savedAudioVoicesCount) صوتاً في \(audioLibraries.count) مكتبة، محلياً على هذا الجهاز."
     }
 
     private func addAudioLibrary(_ library: AudioFileLibrary) {
@@ -846,7 +940,10 @@ extension MatchEngine {
         }
         audioLibraries.insert(library, at: 0)
         AudioLibraryStore.save(audioLibraries)
-        audioFileMessage = "تم استيراد «\(library.name)»: \(library.voices.count) صوتاً. اختر صوتاً لتشغيله تعليقاً."
+        ProblemLog.shared.log(
+            "استيراد صوتيات",
+            "نجح استيراد مكتبة من نوع \(library.origin.title): \(library.voices.count) صوتاً، والمجموع المحفوظ \(savedAudioVoicesCount) صوتاً")
+        audioFileMessage = "تم حفظ كل صوتيات «\(library.name)» تلقائياً: \(library.voices.count) صوتاً في صوتياتي المحفوظة. اختر صوتاً لتشغيله تعليقاً."
     }
 
     /// حفظ توكن الصوتيات الخاص بالمستخدم في Keychain فقط.
@@ -899,9 +996,12 @@ extension MatchEngine {
     @discardableResult
     func switchAudio(to voice: AudioVoice, in library: AudioFileLibrary) -> Bool {
         guard let url = voice.playbackURL else {
+            ProblemLog.shared.log("تبديل الصوت", "صوت مستورد بلا رابط تشغيل صالح")
             audioFileMessage = "هذا الصوت بلا رابط تشغيل صالح في ملفه."
             return false
         }
+        ProblemLog.shared.log("تبديل الصوت",
+                              "اختيار صوت رقم \(voice.number) من مكتبة محفوظة، مضيف \(ProblemLog.hostOnly(url))")
         let wasPlaying = isPlaying
         // توكن المستخدم يُطبَّق على رابط الصوت المستخرج وقت التشغيل:
         // يُضاف أو تُستبدل قيمته القديمة، ولا يمس روابط الاشتراكات

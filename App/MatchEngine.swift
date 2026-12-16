@@ -399,6 +399,7 @@ final class MatchEngine: ObservableObject {
     /// بعد تبديل الصوت أثناء المشاهدة: إعادة تطبيق الإزاحة على الصوت الجديد
     /// دون إيقاف الصورة. الصوت الجديد يبدأ من الحافة الحية، فيُنتظر الفرق.
     func reapplyOffsetAfterAudioSwitch() {
+        ProblemLog.shared.log("مزامنة", "إعادة مزامنة بعد تبديل الصوت، إزاحة مستهدفة \(Int(targetOffset)) ثانية")
         guard isPlaying, hasVideo, hasAudio, !useInternalAudio else { return }
         settlePartialWait()
         cancelWait()
@@ -660,6 +661,7 @@ final class MatchEngine: ObservableObject {
         guard let url = URL(string: trimmed),
               let scheme = url.scheme?.lowercased(),
               scheme == "http" || scheme == "https" || scheme == "file" else {
+            ProblemLog.shared.log("تشغيل", "رابط بث غير صالح الصيغة لطرف \(kind == .video ? "الصورة" : "الصوت")")
             statusMessage = "الرابط غير صالح. الصق رابط بث مباشر يبدأ بـ http أو https."
             return false
         }
@@ -735,6 +737,9 @@ final class MatchEngine: ObservableObject {
             audioContext = LoadContext(candidates: candidates, name: displayName, mimeType: mimeType, isImportedAudio: sourceLabel != nil)
             if rememberLink { remember(link: trimmed, kind: .audio) }
         }
+        ProblemLog.shared.log(
+            "تشغيل",
+            "تحميل \(kind == .video ? "الصورة" : "الصوت") من مضيف \(ProblemLog.hostOnly(url))، بدائل الصيغة \(candidates.count)")
         startAttempt(kind: kind)
         applyVolumes()
         afterLoad?()
@@ -812,7 +817,7 @@ final class MatchEngine: ObservableObject {
     /// User-Agent. لا تُحفظ أي بيانات اعتماد خارج الرابط نفسه وقت التشغيل.
     private func makeItem(url: URL, mimeType: String? = nil) -> AVPlayerItem {
         var options: [String: Any] = [
-            "AVURLAssetHTTPHeaderFieldsKey": ["User-Agent": "Moalliq/3.1.5"],
+            "AVURLAssetHTTPHeaderFieldsKey": ["User-Agent": "Moalliq/3.1.6"],
             AVURLAssetPreferPreciseDurationAndTimingKey: false
         ]
         // بث صوت بلا امتداد: تلميح نوع المحتوى المعلن عند الاستيراد
@@ -898,6 +903,9 @@ final class MatchEngine: ObservableObject {
         guard player(for: kind).currentItem === item,
               var context = context(for: kind) else { return }
         cancelAttemptTimeout(kind: kind)
+        ProblemLog.shared.log(
+            "تشغيل",
+            "فشلت محاولة \(context.index + 1) من \(context.candidates.count) لطرف \(kind == .video ? "الصورة" : "الصوت")\(timedOut ? " بالمهلة" : ""): \(ProblemLog.errorCode(error))")
         if context.index + 1 < context.candidates.count {
             context.index += 1
             setContext(context, kind: kind)
@@ -907,6 +915,9 @@ final class MatchEngine: ObservableObject {
             startAttempt(kind: kind)
             return
         }
+        ProblemLog.shared.log(
+            "تشغيل",
+            "فشل نهائي لطرف \(kind == .video ? "الصورة" : "الصوت") بعد \(context.candidates.count) محاولة: \(ProblemLog.errorCode(error))")
         closeStream(kind: kind, keepState: true)
         setAttemptText(nil, kind: kind)
         setState(.failed(failureText(for: kind, error: error, timedOut: timedOut,
@@ -916,6 +927,8 @@ final class MatchEngine: ObservableObject {
 
     /// إعادة محاولة يدوية من أول صيغة، بعد إغلاق أي بث حالي.
     func retryStream(kind: StreamKind) {
+        ProblemLog.shared.log("تشغيل",
+                              "إعادة محاولة يدوية لطرف \(kind == .video ? "الصورة" : "الصوت")")
         guard var context = context(for: kind), !context.candidates.isEmpty else {
             statusMessage = "لا قناة محمّلة لإعادة محاولتها بعد."
             return
@@ -1157,6 +1170,8 @@ final class MatchEngine: ObservableObject {
                 guard self.player(for: kind).currentItem === observedItem else { return }
                 switch status {
                 case .readyToPlay:
+                    ProblemLog.shared.log("تشغيل",
+                                          "جاهز طرف \(kind == .video ? "الصورة" : "الصوت")")
                     self.cancelAttemptTimeout(kind: kind)
                     self.setAttemptText(nil, kind: kind)
                     self.setState(.ready, kind: kind)
@@ -1368,6 +1383,8 @@ final class MatchEngine: ObservableObject {
     func setOffset(_ seconds: Double, source: OffsetSource = .manual) {
         offsetSource = source
         let clamped = min(max(seconds.rounded(), -120), 120)
+        ProblemLog.shared.log("مزامنة",
+                              "تعيين إزاحة \(Int(clamped)) ثانية (\(source == .automatic ? "تلقائية" : "يدوية"))")
         // إن كان هناك انتظار جارٍ، احسب ما تحقق منه حتى الآن قبل إلغائه.
         settlePartialWait()
         cancelWait()

@@ -197,6 +197,8 @@ extension MatchEngine {
                                       channelNames: channelNames,
                                       channels: sourceChannels)
                 }.value
+                ProblemLog.shared.log("دليل المباريات",
+                                      "حُمّل الدليل: \(grouped.count) حدثاً")
                 setMatches(grouped)
                 let liveCount = grouped.filter { $0.isLive() }.count
                 matchesMessage = grouped.isEmpty
@@ -413,6 +415,7 @@ extension MatchEngine {
     /// تبديل صوت التعليق لقناة أخرى من المباراة نفسها دون إيقاف الصورة،
     /// مع إغلاق البث الصوتي السابق وإعادة تطبيق المزامنة وتحذير الاتصال الواحد.
     func switchAudio(to channel: SourceChannel) {
+        ProblemLog.shared.log("تبديل الصوت", "تبديل صوت لقناة من اشتراك آخر أو المباراة الحالية")
         let wasPlaying = isPlaying
         // الصورة لا تُمس؛ selectChannel للصوت فقط يغلق البث الصوتي
         // السابق عند بدء الجديد. إعادة المزامنة مرتبطة باكتمال
@@ -427,6 +430,8 @@ extension MatchEngine {
     /// تبديل الصوت لرابط مباشر ملصوق أثناء المشاهدة دون إيقاف الصورة.
     @discardableResult
     func switchAudio(toDirectLink link: String) -> Bool {
+        ProblemLog.shared.log("تبديل الصوت",
+                              "تبديل صوت لرابط مباشر من مضيف \(ProblemLog.hostOnly(link))")
         let wasPlaying = isPlaying
         // رابط صوت مباشر ملصوق: جرّبه كما هو أولاً دون تعديل امتداد،
         // ولا تحفظه في آخر الروابط إن حمل توكناً في استعلامه.
