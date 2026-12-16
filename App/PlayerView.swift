@@ -1,6 +1,7 @@
 import AVKit
 import SwiftUI
 import UIKit
+import UniformTypeIdentifiers
 
 extension ContentView {
     var playerCard: some View {
@@ -545,7 +546,9 @@ extension ContentView {
                         .font(.caption)
                         .foregroundStyle(.secondary)
 
-                    if let source = switchSelectedSource {
+                    if let library = engine.audioLibrary(id: switchAudioLibraryId) {
+                        audioSwitchVoicesStep(library: library)
+                    } else if let source = switchSelectedSource {
                         audioSwitchChannelsStep(source: source)
                     } else {
                         audioSwitchSubscriptionsStep
@@ -565,7 +568,12 @@ extension ContentView {
                 // كل ضغطة على «تبديل الصوت» تبدأ من اشتراكاتك،
                 // لا من اختيار سابق ولا من مصدر افتراضي مخفي.
                 switchSearchTask?.cancel()
+                audioVoiceSearchTask?.cancel()
                 switchSourceId = nil
+                switchAudioLibraryId = nil
+                audioVoiceSearch = ""
+                cachedAudioVoices = []
+                cachedAudioVoicesHasMore = false
                 switchSearch = ""
                 switchSportsOnly = true
                 cachedSwitchChannels = []
@@ -573,6 +581,19 @@ extension ContentView {
             }
             .onDisappear {
                 switchSearchTask?.cancel()
+                audioVoiceSearchTask?.cancel()
+            }
+            .fileImporter(isPresented: $showAudioFileImporter,
+                          allowedContentTypes: audioFileContentTypes,
+                          allowsMultipleSelection: false) { result in
+                switch result {
+                case .success(let urls):
+                    if let url = urls.first {
+                        engine.importAudioFile(from: url)
+                    }
+                case .failure:
+                    engine.audioFileMessage = "تعذّر فتح منتقي الملفات. حاول مرة أخرى."
+                }
             }
             .onChange(of: engine.channelsRevision) { _, _ in
                 if switchSourceId != nil { refreshSwitchChannels() }
@@ -625,6 +646,299 @@ extension ContentView {
         ForEach(engine.sources) { source in
             audioSwitchSourceRow(source)
         }
+
+        audioFilesSwitchSection
+    }
+
+    /// أنواع ملفات الصوتيات المقبولة في منتقي الجهاز: قوائم M3U/M3U8
+    /// وملفات نصية وصوتية.
+    var audioFileContentTypes: [UTType] {
+        var types: [UTType] = [.audio, .plainText, .text]
+        for ext in ["m3u", "m3u8"] {
+            if let type = UTType(filenameExtension: ext) {
+                types.append(type)
+            }
+        }
+        return types
+    }
+
+    /// ملفات الصوتيات في خطوة اختيار مصدر الصوت: رفع من الجهاز أو
+    /// رابط ملف، ومكتبات محفوظة بأصواتها. الصوت منها لا يستهلك
+    /// اتصالاً من اشتراك الصورة.
+    @ViewBuilder
+    var audioFilesSwitchSection: some View {
+        Divider().overlay(Color.white.opacity(0.12))
+        Text("أو ملف صوتيات")
+            .font(.headline)
+            .foregroundStyle(.white)
+        Text("ارفع ملف صوتيات من جهازك (M3U/M3U8 أو ملف صوتي) أو الصق رابط ملف صوتيات، فيقرأه التطبيق ويعرض أصواته بأسمائها: صوت 1، صوت 2 وهكذا. اختيار صوت منه يبدّل التعليق فقط دون إيقاف الصورة.")
+            .font(.caption)
+            .foregroundStyle(.secondary)
+
+        Button {
+            showAudioFileImporter = true
+        } label: {
+            if engine.isImportingAudioFile {
+                HStack(spacing: 8) {
+                    ProgressView()
+                    Text("جارٍ قراءة ملف الصوتيات…")
+                }
+                .frame(maxWidth: .infinity)
+            } else {
+                Label("رفع ملف صوتيات من الجهاز", systemImage: "folder.badge.plus")
+                    .frame(maxWidth: .infinity)
+            }
+        }
+        .buttonStyle(.borderedProminent)
+        .disabled(engine.isImportingAudioFile)
+
+        HStack(spacing: 8) {
+            TextField("رابط ملف صوتيات M3U/M3U8", text: $audioFileLinkText)
+                .textFieldStyle(.roundedBorder)
+                .autocorrectionDisabled()
+                .textInputAutocapitalization(.never)
+                .environment(\.layoutDirection, .leftToRight)
+            Button("الصق") {
+                if let text = UIPasteboard.general.string {
+                    audioFileLinkText = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                }
+            }
+            .buttonStyle(.bordered)
+            Button("استيراد") {
+                engine.importAudioLink(audioFileLinkText)
+                // لا يبقى الرابط ظاهراً في الحقل بعد الاستيراد؛ قد يحمل رمز وصول.
+                audioFileLinkText = ""
+            }
+            .buttonStyle(.borderedProminent)
+            .disabled(engine.isImportingAudioFile
+                      || audioFileLinkText.trimmingCharacters(in: .whitespaces).isEmpty)
+        }
+
+        Text("تنبيه خصوصية: روابط ملفات الصوتيات قد تحمل رموز وصول، فلا تشاركها. تُحفظ محلياً على جهازك فقط ولا تُعرض كاملة في الواجهة.")
+            .font(.caption2)
+            .foregroundStyle(.orange)
+
+        audioTokenField
+
+        if let message = engine.audioFileMessage {
+            Text(message)
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+        }
+
+        if !engine.audioLibraries.isEmpty {
+            Text("مكتبات صوتيات محفوظة")
+                .font(.subheadline.bold())
+                .foregroundStyle(.white)
+            ForEach(engine.audioLibraries) { library in
+                audioLibraryRow(library)
+            }
+        }
+    }
+
+    func audioLibraryRow(_ library: AudioFileLibrary) -> some View {
+        HStack(spacing: 8) {
+            Button {
+                selectSwitchAudioLibrary(library)
+            } label: {
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 6) {
+                        Image(systemName: library.origin == .file
+                              ? "folder.fill" : "link")
+                            .foregroundStyle(MoalliqTheme.pink)
+                        Text(library.name)
+                            .font(.subheadline.bold())
+                            .foregroundStyle(.white)
+                            .lineLimit(1)
+                    }
+                    Text("\(library.origin.title) · \(library.voices.count) صوتاً")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("عرض أصوات ملف \(library.name)")
+
+            Button(role: .destructive) {
+                if switchAudioLibraryId == library.id {
+                    switchAudioLibraryId = nil
+                }
+                engine.deleteAudioLibrary(library)
+            } label: {
+                Image(systemName: "trash")
+            }
+            .accessibilityLabel("حذف مكتبة \(library.name)")
+        }
+        .padding(10)
+        .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 12))
+    }
+
+    func selectSwitchAudioLibrary(_ library: AudioFileLibrary) {
+        audioVoiceSearchTask?.cancel()
+        switchAudioLibraryId = library.id
+        audioVoiceSearch = ""
+        refreshAudioVoices()
+    }
+
+    /// خطوة أصوات ملف صوتيات: بحث بالاسم أو الرقم، واختيار صوت
+    /// يبدّله فقط أثناء تشغيل الصورة على الاشتراك الأول.
+    @ViewBuilder
+    func audioSwitchVoicesStep(library: AudioFileLibrary) -> some View {
+        HStack(spacing: 8) {
+            Button {
+                audioVoiceSearchTask?.cancel()
+                switchAudioLibraryId = nil
+                audioVoiceSearch = ""
+                cachedAudioVoices = []
+                cachedAudioVoicesHasMore = false
+            } label: {
+                Label("مصادر الصوت", systemImage: "chevron.right")
+            }
+            .buttonStyle(.bordered)
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text("أصوات «\(library.name)»")
+                    .font(.headline)
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+                Text("\(library.voices.count) صوتاً · اختر صوتاً للتعليق فقط، الصورة لن تتوقف.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass")
+                .foregroundStyle(.secondary)
+            TextField("ابحث بالاسم أو رقم الصوت", text: $audioVoiceSearch)
+                .autocorrectionDisabled()
+                .submitLabel(.search)
+            if !audioVoiceSearch.isEmpty {
+                Button {
+                    audioVoiceSearch = ""
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .foregroundStyle(.secondary)
+                }
+                .accessibilityLabel("مسح البحث")
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 10))
+        .onChange(of: audioVoiceSearch) { _, _ in scheduleAudioVoiceSearchRefresh() }
+
+        if let message = engine.audioFileMessage {
+            Text(message)
+                .font(.footnote)
+                .foregroundStyle(.orange)
+        }
+
+        if cachedAudioVoices.isEmpty {
+            Text(audioVoiceSearch.trimmingCharacters(in: .whitespaces).isEmpty
+                 ? "لا أصوات في هذا الملف."
+                 : "لا صوت مطابق لبحثك في «\(library.name)». جرّب الاسم أو رقم الصوت.")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+        } else {
+            Text(cachedAudioVoicesHasMore
+                 ? "أول \(cachedAudioVoices.count) صوتاً مطابقاً؛ ضيّق البحث بالاسم أو الرقم."
+                 : "\(cachedAudioVoices.count) صوتاً مطابقاً")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+
+            ForEach(cachedAudioVoices) { voice in
+                audioVoiceRow(voice, library: library)
+            }
+        }
+    }
+
+    func audioVoiceRow(_ voice: AudioVoice, library: AudioFileLibrary) -> some View {
+        HStack(spacing: 10) {
+            Text("\(voice.number)")
+                .font(.caption.bold())
+                .foregroundStyle(.white)
+                .frame(minWidth: 30, minHeight: 30)
+                .background(MoalliqTheme.pink.opacity(0.35), in: Circle())
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(voice.name)
+                    .font(.subheadline)
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+                if let subtitle = voice.subtitle {
+                    Text(subtitle)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            if engine.audioName == voice.name,
+               engine.selectedAudioLibraryName == "ملف صوتيات «\(library.name)»" {
+                Image(systemName: "checkmark.circle.fill")
+                    .foregroundStyle(.green)
+                    .accessibilityLabel("الصوت الحالي")
+            }
+
+            Button {
+                if engine.switchAudio(to: voice, in: library) {
+                    showAudioSwitch = false
+                }
+            } label: {
+                Label("صوت", systemImage: "speaker.wave.2.fill")
+            }
+            .buttonStyle(.borderedProminent)
+            .accessibilityLabel("تشغيل \(voice.name) صوتاً للتعليق")
+        }
+        .padding(8)
+        .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 10))
+    }
+
+    func scheduleAudioVoiceSearchRefresh() {
+        audioVoiceSearchTask?.cancel()
+        audioVoiceSearchTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 200_000_000)
+            guard !Task.isCancelled else { return }
+            refreshAudioVoices()
+        }
+    }
+
+    /// أصوات المكتبة المختارة المطابقة للبحث: حساب واحد عند تغيّر
+    /// المكتبة أو البحث، بحد عرض 200، لا داخل body. البحث بالاسم أو
+    /// رقم الصوت، والمطابقة الرقمية التامة تتقدم.
+    func refreshAudioVoices() {
+        guard let library = engine.audioLibrary(id: switchAudioLibraryId) else {
+            cachedAudioVoices = []
+            cachedAudioVoicesHasMore = false
+            return
+        }
+        let query = normalizedSwitchQuery(audioVoiceSearch)
+        let isNumberQuery = !query.isEmpty && query.allSatisfy { $0.isNumber }
+        var exact: [AudioVoice] = []
+        var matches: [AudioVoice] = []
+        var total = 0
+        for voice in library.voices {
+            let isExact = isNumberQuery && String(voice.number) == query
+            let matchesQuery = query.isEmpty
+                || isExact
+                || voice.name.localizedCaseInsensitiveContains(query)
+                || (voice.group?.localizedCaseInsensitiveContains(query) ?? false)
+                || (voice.language?.localizedCaseInsensitiveContains(query) ?? false)
+                || (isNumberQuery && String(voice.number).hasPrefix(query))
+            guard matchesQuery else { continue }
+            total += 1
+            if isExact {
+                if exact.count < 200 { exact.append(voice) }
+            } else if matches.count < 200 {
+                matches.append(voice)
+            }
+        }
+        cachedAudioVoices = Array((exact + matches).prefix(200))
+        cachedAudioVoicesHasMore = total > cachedAudioVoices.count
     }
 
     func audioSwitchSourceRow(_ source: IPTVSource) -> some View {
@@ -728,7 +1042,12 @@ extension ContentView {
         HStack(spacing: 8) {
             Button {
                 switchSearchTask?.cancel()
+                audioVoiceSearchTask?.cancel()
                 switchSourceId = nil
+                switchAudioLibraryId = nil
+                audioVoiceSearch = ""
+                cachedAudioVoices = []
+                cachedAudioVoicesHasMore = false
                 switchSearch = ""
                 cachedSwitchChannels = []
                 cachedSwitchHasMore = false

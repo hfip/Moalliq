@@ -193,6 +193,137 @@ extension ContentView {
         return parts.joined(separator: " · ")
     }
 
+    /// إدارة مكتبات الصوتيات المستوردة: عرض وحذف، والاستيراد من
+    /// ورقة «تبديل الصوت» أثناء التشغيل.
+    var audioFilesCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            sectionTitle("ملفات الصوتيات")
+            Text("ملفات صوتيات رفعتها من جهازك أو استوردتها برابط، بأصواتها المستخرجة بأسمائها. محفوظة محلياً على هذا الجهاز حتى لا تعيد الرفع كل مرة، والاستيراد الجديد من زر «تبديل الصوت» في المشغّل.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            Text("تنبيه خصوصية: روابط ملفات الصوتيات قد تحمل رموز وصول، فلا تشاركها. لا تُعرض كاملة في الواجهة، وتُحفظ محلياً فقط.")
+                .font(.caption2)
+                .foregroundStyle(.orange)
+
+            audioTokenField
+
+            if engine.audioLibraries.isEmpty {
+                Text("لا مكتبات صوتيات محفوظة بعد.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            } else {
+                ForEach(engine.audioLibraries) { library in
+                    HStack(spacing: 8) {
+                        Image(systemName: library.origin == .file
+                              ? "folder.fill" : "link")
+                            .foregroundStyle(MoalliqTheme.pink)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(library.name)
+                                .font(.subheadline.bold())
+                                .foregroundStyle(.white)
+                                .lineLimit(1)
+                            Text("\(library.origin.title) · \(library.voices.count) صوتاً")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        Button(role: .destructive) {
+                            engine.deleteAudioLibrary(library)
+                        } label: {
+                            Image(systemName: "trash")
+                        }
+                        .accessibilityLabel("حذف مكتبة \(library.name)")
+                    }
+                    .padding(10)
+                    .background(Color.white.opacity(0.05),
+                                in: RoundedRectangle(cornerRadius: 12))
+                }
+            }
+
+            if let message = engine.audioFileMessage {
+                Text(message)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .cardStyle()
+    }
+
+    /// مربع توكن الصوتيات: كل مستخدم يضع توكنه الخاص، يُحفظ في
+    /// Keychain فقط مقنّعاً، ولا تُعرض قيمته بعد حفظه أبداً. يُطبَّق
+    /// على روابط ملفات الصوتيات عند جلبها وتشغيل أصواتها فقط.
+    var audioTokenField: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Text("توكن ملفات الصوتيات")
+                    .font(.subheadline.bold())
+                    .foregroundStyle(.white)
+                Spacer()
+                if engine.hasAudioToken {
+                    StatusBadge(title: "توكن محفوظ",
+                                systemImage: "checkmark.shield.fill",
+                                color: .green)
+                }
+            }
+            Text("ضع توكنك الخاص هنا إن كانت روابط ملفات صوتياتك تحتاجه؛ سيُضاف للرابط كمعامل \(engine.audioTokenParameterName)= أو تُستبدل قيمته القديمة بتوكنك، فيقرأه الخادم وتعمل الأصوات. يُحفظ في Keychain فقط ولا يظهر بعد حفظه، ولا يُطبَّق على اشتراكاتك أو قناة الصورة. لا تشارك توكنك مع أحد.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+
+            HStack(spacing: 8) {
+                SecureField(engine.hasAudioToken
+                            ? "توكن جديد لاستبدال المحفوظ"
+                            : "الصق توكنك الخاص",
+                            text: $audioTokenText)
+                    .textFieldStyle(.roundedBorder)
+                    .autocorrectionDisabled()
+                    .textInputAutocapitalization(.never)
+                    .environment(\.layoutDirection, .leftToRight)
+                Button("حفظ التوكن") {
+                    engine.saveAudioToken(audioTokenText)
+                    audioTokenText = ""
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(audioTokenText
+                    .trimmingCharacters(in: .whitespaces).isEmpty)
+                if engine.hasAudioToken {
+                    Button(role: .destructive) {
+                        engine.deleteAudioToken()
+                        audioTokenText = ""
+                    } label: {
+                        Image(systemName: "trash")
+                    }
+                    .accessibilityLabel("حذف التوكن المحفوظ")
+                }
+            }
+
+            HStack(spacing: 8) {
+                Text("اسم معامل التوكن")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                TextField(engine.audioTokenParameterName,
+                          text: $audioTokenParameterText)
+                    .textFieldStyle(.roundedBorder)
+                    .autocorrectionDisabled()
+                    .textInputAutocapitalization(.never)
+                    .environment(\.layoutDirection, .leftToRight)
+                    .frame(maxWidth: 140)
+                Button("تطبيق الاسم") {
+                    engine.setAudioTokenParameterName(audioTokenParameterText)
+                    audioTokenParameterText = ""
+                }
+                .buttonStyle(.bordered)
+                .disabled(audioTokenParameterText
+                    .trimmingCharacters(in: .whitespaces).isEmpty)
+                Spacer()
+            }
+            Text("اتركه token إلا إن كان مصدر ملفاتك يستخدم اسم معامل آخر.")
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+        }
+        .padding(10)
+        .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 12))
+    }
+
     var footerNote: some View {
         Text("كل المصادر والروابط منك؛ لا اشتراكات أو قنوات مدمجة في «معلّق».")
             .font(.caption)
@@ -210,6 +341,7 @@ extension ContentView {
             Text("٥ — احفظ اختيارك «قناة مدمجة» باسم اختياري مع تأخير بدء كل مصدر، لاستعادتها بضغطة قبل كل مباراة.")
             Text("٦ — أو من «مباريات اليوم»: حمّل دليل اشتراكك، افتح المباراة، واختر قناة الصورة وقناة الصوت من القنوات الناقلة بأرقامها.")
             Text("٧ — أثناء تشغيل الصورة من الاشتراك الأول اضغط «تبديل الصوت»: تظهر اشتراكاتك أولاً، اختر الاشتراك الثاني فتظهر قنواته، وابحث بالاسم أو رقم القناة ثم اضغط «صوت»؛ تُضاف القناة صوتاً فقط دون إيقاف الصورة.")
+            Text("٨ — أو من ورقة «تبديل الصوت» ارفع ملف صوتيات من جهازك أو الصق رابط ملف صوتيات M3U/M3U8، فيعرض التطبيق أصواته بأسمائها (صوت 1، صوت 2 وهكذا إن غابت الأسماء)، وابحث بالاسم أو الرقم واختر صوتاً للتعليق فقط. المكتبات المستوردة محفوظة محلياً وتُدار من قسم «ملفات الصوتيات» في الإعدادات. وإن احتاجت روابط ملفاتك توكناً، ضع توكنك الخاص في مربع التوكن هناك؛ يُحفظ في Keychain ويُطبَّق على روابط الصوتيات فقط، ولا تشاركه.")
         }
         .font(.footnote)
         .foregroundStyle(.secondary)
@@ -378,7 +510,7 @@ extension ContentView {
         switch (version, build) {
         case let (version?, build?): return "\(version) (\(build))"
         case let (version?, nil): return version
-        default: return "3.1.3"
+        default: return "3.1.4"
         }
     }
 }

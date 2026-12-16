@@ -147,6 +147,17 @@ final class MatchEngine: ObservableObject {
     @Published var playlistMessage: String?
 
     // آخر الروابط والإعدادات المحفوظة (محلياً فقط)
+    /// مكتبات صوتيات مستوردة من ملفات الجهاز أو روابط المستخدم.
+    @Published private(set) var audioLibraries: [AudioFileLibrary] = []
+    @Published var audioFileMessage: String?
+    @Published private(set) var isImportingAudioFile = false
+    /// اسم مكتبة الصوتيات التي جاء منها الصوت الحالي، لعرض مصدره.
+    @Published private(set) var selectedAudioLibraryName: String?
+    /// هل توكن صوتيات المستخدم محفوظ في Keychain؟ القيمة لا تُعرض أبداً.
+    @Published private(set) var hasAudioToken = false
+    /// اسم معامل التوكن في روابط الصوتيات، افتراضياً token.
+    @Published private(set) var audioTokenParameterName = "token"
+
     @Published private(set) var recentVideoLinks: [String] = []
     @Published private(set) var recentAudioLinks: [String] = []
     @Published private(set) var setups: [MatchSetup] = []
@@ -271,6 +282,13 @@ final class MatchEngine: ObservableObject {
             .flatMap(UUID.init(uuidString:))
         defaultAudioSourceId = defaults.string(forKey: Keys.defaultAudioSource)
             .flatMap(UUID.init(uuidString:))
+        audioLibraries = AudioLibraryStore.load()
+        hasAudioToken = AudioTokenStore.load() != nil
+        if let savedParameter = defaults.string(
+            forKey: "moalliq.audioTokenParameterName"),
+           !savedParameter.isEmpty {
+            audioTokenParameterName = savedParameter
+        }
         applyVolumes()
         observeAudioSessionAndLifecycle()
         if autoRecheckEnabled {
@@ -350,6 +368,9 @@ final class MatchEngine: ObservableObject {
         }
         let ref = kind == .video ? selectedVideoRef : selectedAudioRef
         if let name = sourceName(forSourceId: ref?.sourceId) { return name }
+        if kind == .audio, let selectedAudioLibraryName {
+            return selectedAudioLibraryName
+        }
         let has = kind == .video ? hasVideo : hasAudio
         return has ? "رابط مباشر" : "لم يُختر بعد"
     }
@@ -365,6 +386,9 @@ final class MatchEngine: ObservableObject {
     func setIsLoadingMatches(_ value: Bool) { isLoadingMatches = value }
     func setMatchesSourceId(_ value: UUID?) { matchesSourceId = value }
     func setCurrentMatch(_ value: MatchEvent?) { currentMatch = value }
+    func setSelectedAudioLibraryName(_ value: String?) { selectedAudioLibraryName = value }
+    func setHasAudioToken(_ value: Bool) { hasAudioToken = value }
+    func setAudioTokenParameterNameValue(_ value: String) { audioTokenParameterName = value }
     func setOffsetSource(_ value: OffsetSource) { offsetSource = value }
 
     /// بعد تبديل الصوت أثناء المشاهدة: إعادة تطبيق الإزاحة على الصوت الجديد
@@ -624,12 +648,12 @@ final class MatchEngine: ObservableObject {
     @discardableResult
     func load(kind: StreamKind, urlString: String, name: String? = nil,
               rememberLink: Bool = true, ref: ChannelRef? = nil,
-              connectionConfirmed: Bool = false,
+              connectionConfirmed: Bool = false, sourceLabel: String? = nil,
               afterLoad: (() -> Void)? = nil) -> Bool {
         let trimmed = urlString.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let url = URL(string: trimmed),
               let scheme = url.scheme?.lowercased(),
-              scheme == "http" || scheme == "https" else {
+              scheme == "http" || scheme == "https" || scheme == "file" else {
             statusMessage = "الرابط غير صالح. الصق رابط بث مباشر يبدأ بـ http أو https."
             return false
         }
@@ -660,6 +684,7 @@ final class MatchEngine: ObservableObject {
                         _ = self?.load(kind: kind, urlString: trimmed, name: name,
                                        rememberLink: rememberLink, ref: ref,
                                        connectionConfirmed: true,
+                                       sourceLabel: sourceLabel,
                                        afterLoad: afterLoad)
                     }
                     return false
@@ -670,6 +695,7 @@ final class MatchEngine: ObservableObject {
         statusMessage = nil
         setSelectedRef(ref, kind: kind)
         if kind == .audio {
+            selectedAudioLibraryName = sourceLabel
             // اختيار صوت خارجي صراحة يلغي وضع الصوت الداخلي.
             useInternalAudio = false
         }
@@ -709,6 +735,7 @@ final class MatchEngine: ObservableObject {
     /// بامتداد .ts/.m3u8 أو معرّف رقمي تحصل على البدائل نفسها، وغيرها
     /// يبقى كما هو. الاستعلام يُحفظ كما هو.
     static func streamCandidates(for url: URL) -> [URL] {
+        if url.isFileURL { return [url] }
         let ext = url.pathExtension.lowercased()
         let last = url.deletingPathExtension().lastPathComponent
         let isNumericId = !last.isEmpty && last.allSatisfy { $0.isNumber }
@@ -761,7 +788,7 @@ final class MatchEngine: ObservableObject {
     /// User-Agent. لا تُحفظ أي بيانات اعتماد خارج الرابط نفسه وقت التشغيل.
     private func makeItem(url: URL) -> AVPlayerItem {
         let asset = AVURLAsset(url: url, options: [
-            "AVURLAssetHTTPHeaderFieldsKey": ["User-Agent": "Moalliq/3.1.3"],
+            "AVURLAssetHTTPHeaderFieldsKey": ["User-Agent": "Moalliq/3.1.4"],
             AVURLAssetPreferPreciseDurationAndTimingKey: false
         ])
         // لا نفرض مدة تخزين أمامي: فرض 5 ثوانٍ على بث حي قد يؤخر
