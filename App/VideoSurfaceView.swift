@@ -12,18 +12,33 @@ struct VideoSurfaceView: UIViewRepresentable {
     var isActive: Bool = true
     var onLayerReady: ((AVPlayerLayer) -> Void)?
 
+    /// يتذكر آخر طبقة أُبلغ عنها حتى لا يُستدعى onLayerReady
+    /// (ومعه configure لـPiP) عند كل تحديث واجهة أثناء التشغيل.
+    final class Coordinator {
+        weak var reportedLayer: AVPlayerLayer?
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
     func makeUIView(context: Context) -> PlayerLayerView {
         let view = PlayerLayerView()
         view.backgroundColor = .black
         view.playerLayer.videoGravity = .resizeAspect
         view.playerLayer.player = isActive ? player : nil
+        context.coordinator.reportedLayer = view.playerLayer
         onLayerReady?(view.playerLayer)
         return view
     }
 
     func updateUIView(_ view: PlayerLayerView, context: Context) {
-        view.playerLayer.player = isActive ? player : nil
-        onLayerReady?(view.playerLayer)
+        let target = isActive ? player : nil
+        if view.playerLayer.player !== target {
+            view.playerLayer.player = target
+        }
+        if context.coordinator.reportedLayer !== view.playerLayer {
+            context.coordinator.reportedLayer = view.playerLayer
+            onLayerReady?(view.playerLayer)
+        }
     }
 }
 

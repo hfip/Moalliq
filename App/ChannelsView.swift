@@ -9,34 +9,48 @@ extension ContentView {
         return engine.sources.first
     }
 
-    /// عدد القنوات الرياضية المستخرجة من أسماء قنوات المصدر وتصنيفاتها.
-    var sportsChannelCount: Int {
-        guard let source = selectedSource,
-              let channels = engine.channelsBySource[source.id] else { return 0 }
-        return channels.filter { isSportsChannel(name: $0.name, group: $0.group) }.count
+    /// مفتاح مدخلات قائمة القنوات: حسابه رخيص، وتغيّره وحده يعيد
+    /// حساب القائمة المفلترة والعدّاد الرياضي خارج مسار الرسم.
+    var channelCacheInputKey: String {
+        [selectedSource?.id.uuidString ?? "-",
+         String(engine.channelsRevision),
+         sportsOnly ? "1" : "0",
+         categoryFilter ?? "-",
+         channelSearch].joined(separator: "|")
     }
 
-    var filteredChannels: [SourceChannel] {
-        guard let source = selectedSource else { return [] }
-        var all = engine.channelsBySource[source.id] ?? []
-        if sportsOnly {
-            all = all.filter { isSportsChannel(name: $0.name, group: $0.group) }
-        }
-        if let categoryFilter {
-            all = all.filter { $0.group == categoryFilter }
+    /// حساب واحد يمر على قنوات المصدر مرة واحدة: العدّاد الرياضي
+    /// والقائمة المفلترة معاً، والتصنيف نفسه مخزّن في Models.
+    /// يُستدعى عند تغيّر البيانات أو البحث أو الفلتر فقط.
+    func refreshChannelCache() {
+        guard let source = selectedSource,
+              let channels = engine.channelsBySource[source.id] else {
+            cachedFilteredChannels = []
+            cachedSportsChannelCount = 0
+            return
         }
         let query = channelSearch.trimmingCharacters(in: .whitespaces)
-        if !query.isEmpty {
-            all = all.filter {
-                $0.name.localizedCaseInsensitiveContains(query)
-                    || ($0.group?.localizedCaseInsensitiveContains(query) ?? false)
+        var sportsCount = 0
+        var filtered: [SourceChannel] = []
+        filtered.reserveCapacity(min(channels.count, 512))
+        for channel in channels {
+            let sports = isSportsChannel(name: channel.name, group: channel.group)
+            if sports { sportsCount += 1 }
+            if sportsOnly, !sports { continue }
+            if let categoryFilter, channel.group != categoryFilter { continue }
+            if !query.isEmpty,
+               !channel.name.localizedCaseInsensitiveContains(query),
+               !(channel.group?.localizedCaseInsensitiveContains(query) ?? false) {
+                continue
             }
+            filtered.append(channel)
         }
-        return all
+        cachedSportsChannelCount = sportsCount
+        cachedFilteredChannels = filtered
     }
 
     var browsedChannels: [SourceChannel] {
-        Array(filteredChannels.prefix(200))
+        Array(cachedFilteredChannels.prefix(200))
     }
 
     var channelsCard: some View {
@@ -89,7 +103,7 @@ extension ContentView {
                         Image(systemName: sportsOnly ? "checkmark.circle.fill" : "sportscourt")
                         Text("القنوات الرياضية")
                             .font(.subheadline.bold())
-                        Text("\(sportsChannelCount) قناة")
+                        Text("\(cachedSportsChannelCount) قناة")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                         Spacer()
@@ -154,14 +168,16 @@ extension ContentView {
                             .font(.footnote)
                             .foregroundStyle(.secondary)
                     } else {
-                        Text("\(filteredChannels.count) قناة مطابقة\(sportsOnly ? " رياضية" : "")")
+                        Text("\(cachedFilteredChannels.count) قناة مطابقة\(sportsOnly ? " رياضية" : "")")
                             .font(.caption.bold())
                             .foregroundStyle(.secondary)
-                        ForEach(browsedChannels) { channel in
-                            channelRow(channel)
+                        LazyVStack(alignment: .leading, spacing: 8) {
+                            ForEach(browsedChannels) { channel in
+                                channelRow(channel)
+                            }
                         }
-                        if filteredChannels.count > browsedChannels.count {
-                            Text("يظهر أول \(browsedChannels.count) من \(filteredChannels.count) قناة مطابقة؛ ضيّق البحث أو التصنيف للوصول لبقيتها.")
+                        if cachedFilteredChannels.count > browsedChannels.count {
+                            Text("يظهر أول \(browsedChannels.count) من \(cachedFilteredChannels.count) قناة مطابقة؛ ضيّق البحث أو التصنيف للوصول لبقيتها.")
                                 .font(.caption2)
                                 .foregroundStyle(.secondary)
                         }
@@ -180,8 +196,10 @@ extension ContentView {
                             .font(.footnote)
                             .foregroundStyle(.secondary)
                     } else {
-                        ForEach(saved) { item in
-                            savedChannelRow(item)
+                        LazyVStack(alignment: .leading, spacing: 8) {
+                            ForEach(saved) { item in
+                                savedChannelRow(item)
+                            }
                         }
                     }
                 }
@@ -226,8 +244,9 @@ extension ContentView {
             Button {
                 engine.toggleFavorite(channel)
             } label: {
-                Image(systemName: engine.isFavorite(channel) ? "star.fill" : "star")
-                    .foregroundStyle(engine.isFavorite(channel) ? Color.yellow : Color.secondary)
+                let favorite = engine.isFavorite(channel)
+                Image(systemName: favorite ? "star.fill" : "star")
+                    .foregroundStyle(favorite ? Color.yellow : Color.secondary)
             }
 
             Button("صورة") {

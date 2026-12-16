@@ -4,7 +4,18 @@ import UIKit
 extension ContentView {
     /// مباريات معروضة بعد الفلتر والبحث: افتراضياً جارية وقادمة اليوم
     /// دون المنتهية، حتى لا يغرق المستخدم في دليل ضخم دفعة واحدة.
-    var filteredMatches: [MatchEvent] {
+    /// مفتاح مدخلات الدليل: تغيّره وحده يعيد فلترة المباريات خارج الرسم.
+    var matchCacheInputKey: String {
+        [String(engine.matchesRevision), matchFilter.rawValue, matchSearch,
+         engine.showAllProgrammes ? "1" : "0",
+         String(Int(Date().timeIntervalSince1970 / 60))].joined(separator: "|")
+    }
+
+    func refreshMatchCache() {
+        cachedFilteredMatches = computeFilteredMatches()
+    }
+
+    private func computeFilteredMatches() -> [MatchEvent] {
         let now = Date()
         let calendar = Calendar.current
         let endOfToday = calendar.date(byAdding: .day, value: 1,
@@ -103,7 +114,7 @@ extension ContentView {
                         .onChange(of: matchSearch) { _, _ in matchVisibleLimit = 20 }
 
                     HStack(spacing: 8) {
-                        Text("\(filteredMatches.count) مباراة")
+                        Text("\(cachedFilteredMatches.count) مباراة")
                             .font(.subheadline.bold())
                             .foregroundStyle(.white)
                         Text(matchFilter == .all
@@ -118,7 +129,7 @@ extension ContentView {
                         }
                     }
 
-                    if filteredMatches.isEmpty {
+                    if cachedFilteredMatches.isEmpty {
                         Text(engine.visibleMatches.isEmpty
                              ? "لا أحداث رياضية مرجحة في دليل اليوم. فعّل «إظهار كل برامج اليوم» من الإعدادات، أو ابحث يدوياً في تبويب القنوات."
                              : "لا مباريات مطابقة لفلترك أو بحثك. جرّب «اليوم» أو «الكل».")
@@ -126,7 +137,8 @@ extension ContentView {
                             .foregroundStyle(.secondary)
                     }
 
-                    ForEach(Array(filteredMatches.prefix(matchVisibleLimit))) { match in
+                    LazyVStack(alignment: .leading, spacing: 8) {
+                    ForEach(Array(cachedFilteredMatches.prefix(matchVisibleLimit))) { match in
                         Button {
                             engine.openMatch(match)
                             matchAddSearch = ""
@@ -136,12 +148,13 @@ extension ContentView {
                             matchRow(match)
                         }
                     }
+                    }
 
-                    if filteredMatches.count > matchVisibleLimit {
+                    if cachedFilteredMatches.count > matchVisibleLimit {
                         Button {
                             matchVisibleLimit += 20
                         } label: {
-                            Label("عرض المزيد (يظهر \(min(matchVisibleLimit, filteredMatches.count)) من \(filteredMatches.count))",
+                            Label("عرض المزيد (يظهر \(min(matchVisibleLimit, cachedFilteredMatches.count)) من \(cachedFilteredMatches.count))",
                                   systemImage: "chevron.down.circle")
                                 .frame(maxWidth: .infinity)
                         }

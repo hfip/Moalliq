@@ -45,7 +45,9 @@ final class MatchEngine: ObservableObject {
     // مستويات الصوت (0...1)
     @Published var originalVolume: Double = 0 {
         didSet {
-            defaults.set(originalVolume, forKey: Keys.originalVolume)
+            // المنزلق ينشر عشرات القيم أثناء السحب؛ الصوت يطبق فوراً
+            // لكن كتابة الإعدادات تُؤجل حتى تستقر القيمة.
+            scheduleVolumePersist()
             applyVolumes()
         }
     }
@@ -60,7 +62,7 @@ final class MatchEngine: ObservableObject {
     private var lastOriginalVolume: Double = 0.35
     @Published var commentaryVolume: Double = 1 {
         didSet {
-            defaults.set(commentaryVolume, forKey: Keys.commentaryVolume)
+            scheduleVolumePersist()
             applyVolumes()
         }
     }
@@ -96,6 +98,12 @@ final class MatchEngine: ObservableObject {
     @Published private(set) var loadingSourceId: UUID?
     @Published var sourceMessage: String?
     @Published private(set) var favoriteChannels: [SavedChannel] = []
+    /// معرّفات المفضلة لمطابقة O(1) في صفوف القنوات بدل مسح القائمة لكل صف.
+    private(set) var favoriteChannelIds: Set<String> = []
+    /// عدّادا تغيّر يسمحان للواجهة بإعادة حساب القوائم المفلترة عند
+    /// تغيّر البيانات فقط، لا عند كل إعادة رسم.
+    @Published private(set) var channelsRevision = 0
+    @Published private(set) var matchesRevision = 0
     @Published private(set) var recentChannels: [SavedChannel] = []
     @Published private(set) var selectedVideoRef: ChannelRef?
     @Published private(set) var selectedAudioRef: ChannelRef?
@@ -169,6 +177,10 @@ final class MatchEngine: ObservableObject {
 
     private var videoStatusObservation: NSKeyValueObservation?
     private var audioStatusObservation: NSKeyValueObservation?
+    private var videoFailureToken: NSObjectProtocol?
+    private var audioFailureToken: NSObjectProtocol?
+    private weak var inspectedVideoItem: AVPlayerItem?
+    private var volumePersistTask: Task<Void, Never>?
     private var notificationTokens: [NSObjectProtocol] = []
 
     private let defaults = UserDefaults.standard
@@ -219,6 +231,7 @@ final class MatchEngine: ObservableObject {
         if let data = defaults.data(forKey: Keys.favorites),
            let decoded = try? JSONDecoder().decode([SavedChannel].self, from: data) {
             favoriteChannels = decoded
+            favoriteChannelIds = Set(decoded.map { $0.id })
         }
         if let data = defaults.data(forKey: Keys.recentChannels),
            let decoded = try? JSONDecoder().decode([SavedChannel].self, from: data) {
@@ -248,11 +261,17 @@ final class MatchEngine: ObservableObject {
 
     // مساعدات حالة للامتدادات (المصادر والمزامنة التلقائية)
     func setSources(_ value: [IPTVSource]) { sources = value }
-    func setChannels(_ value: [SourceChannel], for sourceId: UUID) { channelsBySource[sourceId] = value }
+    func setChannels(_ value: [SourceChannel], for sourceId: UUID) {
+        channelsBySource[sourceId] = value
+        channelsRevision += 1
+    }
     func setCategories(_ value: [XtreamCategory], for sourceId: UUID) { categoriesBySource[sourceId] = value }
     func setAccountSummary(_ value: String?, for sourceId: UUID) { accountSummaryBySource[sourceId] = value }
     func setLoadingSourceId(_ value: UUID?) { loadingSourceId = value }
-    func setFavoriteChannels(_ value: [SavedChannel]) { favoriteChannels = value }
+    func setFavoriteChannels(_ value: [SavedChannel]) {
+        favoriteChannels = value
+        favoriteChannelIds = Set(value.map { $0.id })
+    }
     func setRecentChannels(_ value: [SavedChannel]) { recentChannels = value }
     func setSelectedRef(_ ref: ChannelRef?, kind: StreamKind) {
         if kind == .video { selectedVideoRef = ref } else { selectedAudioRef = ref }
@@ -268,7 +287,10 @@ final class MatchEngine: ObservableObject {
         guard let sourceId else { return nil }
         return sources.first(where: { $0.id == sourceId })?.maxConnections
     }
-    func setMatches(_ value: [MatchEvent]) { matches = value }
+    func setMatches(_ value: [MatchEvent]) {
+        matches = value
+        matchesRevision += 1
+    }
     func setIsLoadingMatches(_ value: Bool) { isLoadingMatches = value }
     func setMatchesSourceId(_ value: UUID?) { matchesSourceId = value }
     func setCurrentMatch(_ value: MatchEvent?) { currentMatch = value }
@@ -298,6 +320,12 @@ final class MatchEngine: ObservableObject {
     deinit {
         videoStatusObservation?.invalidate()
         audioStatusObservation?.invalidate()
+        if let videoFailureToken {
+            NotificationCenter.default.removeObserver(videoFailureToken)
+        }
+        if let audioFailureToken {
+            NotificationCenter.default.removeObserver(audioFailureToken)
+        }
         for token in notificationTokens {
             NotificationCenter.default.removeObserver(token)
         }
@@ -312,6 +340,17 @@ final class MatchEngine: ObservableObject {
         let original = isOriginalMuted ? 0 : originalVolume
         videoPlayer.volume = Float(min(max(useInternalAudio ? commentaryVolume : original, 0), 1))
         audioPlayer.volume = Float(min(max(commentaryVolume, 0), 1))
+    }
+
+    /// حفظ مستويي الصوت بعد استقرار المنزلق، لا مع كل خطوة سحب.
+    private func scheduleVolumePersist() {
+        volumePersistTask?.cancel()
+        volumePersistTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 400_000_000)
+            guard let self, !Task.isCancelled else { return }
+            self.defaults.set(self.originalVolume, forKey: Keys.originalVolume)
+            self.defaults.set(self.commentaryVolume, forKey: Keys.commentaryVolume)
+        }
     }
 
     /// كتم/إلغاء كتم صوت القناة الأصلي من المشغّل، مع استعادة آخر مستوى.
@@ -639,12 +678,12 @@ final class MatchEngine: ObservableObject {
     /// User-Agent. لا تُحفظ أي بيانات اعتماد خارج الرابط نفسه وقت التشغيل.
     private func makeItem(url: URL) -> AVPlayerItem {
         let asset = AVURLAsset(url: url, options: [
-            "AVURLAssetHTTPHeaderFieldsKey": ["User-Agent": "Moalliq/3.1.0"],
+            "AVURLAssetHTTPHeaderFieldsKey": ["User-Agent": "Moalliq/3.1.1"],
             AVURLAssetPreferPreciseDurationAndTimingKey: false
         ])
-        let item = AVPlayerItem(asset: asset)
-        item.preferredForwardBufferDuration = 5
-        return item
+        // لا نفرض مدة تخزين أمامي: فرض 5 ثوانٍ على بث حي قد يؤخر
+        // البدء ويزيد التقطيع؛ الافتراضي التلقائي أنسب للبث المباشر.
+        return AVPlayerItem(asset: asset)
     }
 
     /// بدء محاولة الصيغة الحالية بعد إغلاق أي محاولة سابقة تماماً، حتى
@@ -668,9 +707,6 @@ final class MatchEngine: ObservableObject {
         let item = makeItem(url: url)
         player(for: kind).replaceCurrentItem(with: item)
         observe(item: item, kind: kind)
-        if kind == .video {
-            inspectInternalAudioTracks(for: item)
-        }
         applyVolumes()
         scheduleAttemptTimeout(kind: kind, item: item, generation: generation)
         if isPlaying, waitingKind != kind, kind == .video || !useInternalAudio {
@@ -766,10 +802,19 @@ final class MatchEngine: ObservableObject {
         case .video:
             videoStatusObservation?.invalidate()
             videoStatusObservation = nil
+            if let videoFailureToken {
+                NotificationCenter.default.removeObserver(videoFailureToken)
+                self.videoFailureToken = nil
+            }
+            inspectedVideoItem = nil
             if videoURL != nil, !keepState { videoState = .idle }
         case .audio:
             audioStatusObservation?.invalidate()
             audioStatusObservation = nil
+            if let audioFailureToken {
+                NotificationCenter.default.removeObserver(audioFailureToken)
+                self.audioFailureToken = nil
+            }
             if audioURL != nil, !keepState { audioState = .idle }
         }
     }
@@ -910,6 +955,12 @@ final class MatchEngine: ObservableObject {
                     self.cancelAttemptTimeout(kind: kind)
                     self.setAttemptText(nil, kind: kind)
                     self.setState(.ready, kind: kind)
+                    // فحص المسارات الداخلية مرة واحدة عند الجاهزية فقط،
+                    // لا مع كل محاولة صيغة قد تفشل.
+                    if kind == .video, self.inspectedVideoItem !== observedItem {
+                        self.inspectedVideoItem = observedItem
+                        self.inspectInternalAudioTracks(for: observedItem)
+                    }
                     if self.isPlaying, self.waitingKind != kind {
                         self.player(for: kind).play()
                     }
@@ -941,7 +992,20 @@ final class MatchEngine: ObservableObject {
                                           error: item.error, timedOut: false)
             }
         }
-        notificationTokens.append(token)
+        // مراقب فشل واحد لكل طرف: السابق يُزال حتى لا تتراكم المراقبون
+        // مع كل تبديل قناة أو محاولة صيغة.
+        switch kind {
+        case .video:
+            if let videoFailureToken {
+                NotificationCenter.default.removeObserver(videoFailureToken)
+            }
+            videoFailureToken = token
+        case .audio:
+            if let audioFailureToken {
+                NotificationCenter.default.removeObserver(audioFailureToken)
+            }
+            audioFailureToken = token
+        }
     }
 
     private func setState(_ state: StreamState, kind: StreamKind) {
@@ -1129,7 +1193,12 @@ final class MatchEngine: ObservableObject {
                     self.finishWait()
                     return
                 }
-                self.waitRemaining = remaining
+                // النشر عند تغيّر الثانية المعروضة فقط: النشر كل
+                // 100ms كان يعيد رسم كل التبويبات أثناء التشغيل.
+                let displayed = remaining.rounded(.up)
+                if self.waitRemaining?.rounded(.up) != displayed {
+                    self.waitRemaining = displayed
+                }
             }
         }
     }

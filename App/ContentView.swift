@@ -10,7 +10,7 @@ enum AppTab: Hashable {
     case settings
 }
 
-/// جذر واجهة «معلّق» 3.1.0: تطبيق IPTV مباريات بدوك سفلي من خمسة
+/// جذر واجهة «معلّق» 3.1.1: تطبيق IPTV مباريات بدوك سفلي من خمسة
 /// تبويبات، كل صفحة لغرضها، بدل الصفحة الواحدة المكدّسة سابقاً.
 /// كل الروابط والمصادر يدخلها المستخدم بنفسه؛ لا قنوات مدمجة.
 struct ContentView: View {
@@ -58,6 +58,12 @@ struct ContentView: View {
     @State var mergedName = ""
     @State var mergedVideoDelayMs = 0
     @State var mergedAudioDelayMs = 0
+
+    // قوائم مفلترة مخزنة: تُحسب عند تغيّر البيانات/البحث/الفلتر فقط،
+    // لا داخل body عند كل إعادة رسم (كان سبب تعليق صفحة القنوات).
+    @State var cachedFilteredChannels: [SourceChannel] = []
+    @State var cachedSportsChannelCount = 0
+    @State var cachedFilteredMatches: [MatchEvent] = []
 
     // تأكيدات مسح البيانات من الإعدادات
     @State var confirmClearRecents = false
@@ -123,6 +129,16 @@ struct ContentView: View {
             }
             .tabItem { Label("الإعدادات", systemImage: "gearshape.fill") }
             .tag(AppTab.settings)
+        }
+        .task {
+            refreshChannelCache()
+            refreshMatchCache()
+        }
+        .onChange(of: channelCacheInputKey) { _, _ in refreshChannelCache() }
+        .onChange(of: matchCacheInputKey) { _, _ in refreshMatchCache() }
+        .onChange(of: selectedTab) { _, _ in
+            refreshChannelCache()
+            refreshMatchCache()
         }
         .tint(MoalliqTheme.pink)
         .toolbarBackground(Color.black.opacity(0.85), for: .tabBar)
@@ -221,7 +237,7 @@ struct ContentView: View {
     func page<Content: View>(title: String, subtitle: String,
                              @ViewBuilder content: () -> Content) -> some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
+            LazyVStack(alignment: .leading, spacing: 16) {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(title)
                         .font(.largeTitle.bold())

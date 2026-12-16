@@ -289,14 +289,15 @@ enum MatchFilter: String, CaseIterable, Identifiable {
 }
 
 /// تطبيع نص لمطابقة الكلمات: حروف صغيرة وتوحيد أشكال عربية شائعة.
+private let matchNormalizationReplacements: [(String, String)] = [
+    ("ة", "ه"), ("ى", "ي"), ("إ", "ا"), ("أ", "ا"), ("آ", "ا"),
+    ("ؤ", "و"), ("ئ", "ي"), ("ـ", ""), ("ً", ""), ("ٌ", ""),
+    ("ٍ", ""), ("َ", ""), ("ُ", ""), ("ِ", ""), ("ّ", ""), ("ْ", "")
+]
+
 func normalizedForMatch(_ text: String) -> String {
     var value = text.lowercased()
-    let replacements: [(String, String)] = [
-        ("ة", "ه"), ("ى", "ي"), ("إ", "ا"), ("أ", "ا"), ("آ", "ا"),
-        ("ؤ", "و"), ("ئ", "ي"), ("ـ", ""), ("ً", ""), ("ٌ", ""),
-        ("ٍ", ""), ("َ", ""), ("ُ", ""), ("ِ", ""), ("ّ", ""), ("ْ", "")
-    ]
-    for (from, to) in replacements {
+    for (from, to) in matchNormalizationReplacements {
         value = value.replacingOccurrences(of: from, with: to)
     }
     return value
@@ -305,10 +306,27 @@ func normalizedForMatch(_ text: String) -> String {
 /// هل القناة رياضية مرجحة من اسمها وتصنيفها؟ فلتر ذكي متحفظ:
 /// علامات رياضية معروفة وكلمات صريحة، دون كلمات عامة وحدها مثل
 /// beIN أو Sky أو Fox أو Arena حتى لا تدخل قنوات أفلام وأطفال خطأً.
-func isSportsChannel(name: String, group: String?) -> Bool {
-    let raw = normalizedForMatch(name + " " + (group ?? ""))
-    // عبارات وعلامات قوية تكفي وحدها.
-    let strongPhrases = [
+/// ذاكرة تصنيف رياضي: اسم القناة وتصنيفها لا يتغيران أثناء الجلسة،
+/// فلا معنى لإعادة التطبيع ومطابقة عشرات العبارات عند كل إعادة رسم.
+/// قفل بسيط لأن الحساب قد يحدث من واجهة أو مهمة خلفية.
+private final class SportsChannelCache: @unchecked Sendable {
+    static let shared = SportsChannelCache()
+    private let lock = NSLock()
+    private var values: [String: Bool] = [:]
+
+    func value(for key: String) -> Bool? {
+        lock.lock(); defer { lock.unlock() }
+        return values[key]
+    }
+
+    func store(_ value: Bool, for key: String) {
+        lock.lock(); defer { lock.unlock() }
+        if values.count > 30000 { values.removeAll(keepingCapacity: true) }
+        values[key] = value
+    }
+}
+
+private let sportsStrongPhrases: [String] = [
         "رياضه", "رياضيه", "رياضي", "سبورت", "كره قدم", "كرة قدم",
         "الدوري", "مباريات", "ملاكمه", "مصارعه", "تنس", "جولف",
         "الكاس", "alkass", "bein sport", "bein sports", "بين سبورت",
@@ -323,19 +341,33 @@ func isSportsChannel(name: String, group: String?) -> Bool {
         "formula 1", "motogp", "moto gp", "champions league",
         "premier league", "la liga", "serie a", "bundesliga",
         "world cup", "كاس العالم", "دوري ابطال", "ابطال اوروبا"
-    ]
-    if strongPhrases.contains(where: { raw.contains($0) }) {
+]
+
+private let sportsStrongTokens: Set<String> = [
+    "ssc", "nba", "nfl", "nhl", "mlb", "ufc", "wwe", "f1",
+    "tsn", "sport", "sports", "bein1", "bein2", "bein3", "bein4",
+    "bein5", "bein6", "bein7", "bein8", "bein9"
+]
+
+func isSportsChannel(name: String, group: String?) -> Bool {
+    let key = name + "\u{1}" + (group ?? "")
+    if let cached = SportsChannelCache.shared.value(for: key) {
+        return cached
+    }
+    let result = computeIsSportsChannel(name: name, group: group)
+    SportsChannelCache.shared.store(result, for: key)
+    return result
+}
+
+private func computeIsSportsChannel(name: String, group: String?) -> Bool {
+    let raw = normalizedForMatch(name + " " + (group ?? ""))
+    if sportsStrongPhrases.contains(where: { raw.contains($0) }) {
         return true
     }
     // رموز قصيرة لا تُقبل إلا كلمة كاملة مستقلة.
     let tokens = Set(raw.components(separatedBy: CharacterSet.alphanumerics.inverted)
         .filter { !$0.isEmpty })
-    let strongTokens: Set<String> = [
-        "ssc", "nba", "nfl", "nhl", "mlb", "ufc", "wwe", "f1",
-        "tsn", "sport", "sports", "bein1", "bein2", "bein3", "bein4",
-        "bein5", "bein6", "bein7", "bein8", "bein9"
-    ]
-    if !tokens.isDisjoint(with: strongTokens) {
+    if !tokens.isDisjoint(with: sportsStrongTokens) {
         return true
     }
     // beIN مرقمة مثل "beIN 1" أو "beIN HD 2" قنوات رياضية غالباً،

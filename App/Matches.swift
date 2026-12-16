@@ -103,27 +103,33 @@ final class XMLTVParser: NSObject, XMLParserDelegate {
 
     /// صيغ تاريخ XMLTV الشائعة: 20261216180000 +0300 أو بدون منطقة زمنية
     /// أو بصيغة ISO. غياب المنطقة يعني توقيت الجهاز المحلي افتراضاً.
+    /// منسّقات تاريخ تُبنى مرة واحدة: بناء DateFormatter لكل برنامج
+    /// في دليل بعشرات آلاف البرامج كان مكلفاً جداً.
+    private static let dateFormatters: [DateFormatter] = [
+        "yyyyMMddHHmmss Z", "yyyyMMddHHmmssZ", "yyyyMMddHHmm Z",
+        "yyyyMMddHHmmss", "yyyyMMddHHmm"
+    ].map { format in
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = format
+        if !format.contains("Z") {
+            formatter.timeZone = TimeZone.current
+        }
+        return formatter
+    }
+
+    private static let isoFormatter: ISO8601DateFormatter = {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime]
+        return formatter
+    }()
+
     static func parseXMLTVDate(_ raw: String) -> Date? {
         let value = raw.trimmingCharacters(in: .whitespaces)
-        let formats = [
-            "yyyyMMddHHmmss Z",
-            "yyyyMMddHHmmssZ",
-            "yyyyMMddHHmm Z",
-            "yyyyMMddHHmmss",
-            "yyyyMMddHHmm"
-        ]
-        for format in formats {
-            let formatter = DateFormatter()
-            formatter.locale = Locale(identifier: "en_US_POSIX")
-            formatter.dateFormat = format
-            if !format.contains("Z") {
-                formatter.timeZone = TimeZone.current
-            }
+        for formatter in dateFormatters {
             if let date = formatter.date(from: value) { return date }
         }
-        let iso = ISO8601DateFormatter()
-        iso.formatOptions = [.withInternetDateTime]
-        return iso.date(from: value)
+        return isoFormatter.date(from: value)
     }
 }
 
@@ -181,11 +187,16 @@ extension MatchEngine {
                     matchesMessage = "اشتراك «\(source.name)» لا يوفّر دليل برامج لليوم، أو أن الدليل فارغ. يبقى البحث اليدوي في القنوات متاحاً بالأسفل."
                     return
                 }
-                let grouped = Self.groupMatches(
-                    programmes: parser.programmes,
-                    channelNames: parser.channelNames,
-                    channels: channelsBySource[source.id] ?? []
-                )
+                // التجميع (مطابقة عناوين كل برنامج بكل مجموعة) عمل ثقيل؛
+                // يُنفذ في الخلفية حتى لا يجمد الواجهة أثناء تحميل الدليل.
+                let programmes = parser.programmes
+                let channelNames = parser.channelNames
+                let sourceChannels = channelsBySource[source.id] ?? []
+                let grouped = await Task.detached(priority: .userInitiated) {
+                    Self.groupMatches(programmes: programmes,
+                                      channelNames: channelNames,
+                                      channels: sourceChannels)
+                }.value
                 setMatches(grouped)
                 let liveCount = grouped.filter { $0.isLive() }.count
                 matchesMessage = grouped.isEmpty
@@ -204,7 +215,7 @@ extension MatchEngine {
     // MARK: - تجميع القنوات الناقلة للحدث نفسه
 
     /// تنظيف عنوان للمطابقة: حالة أحرف وترقيم ومسافات وكلمات بث شائعة.
-    static func normalizedTitle(_ title: String) -> String {
+    nonisolated static func normalizedTitle(_ title: String) -> String {
         var text = title.lowercased()
             .folding(options: [.diacriticInsensitive], locale: nil)
         let noise = ["live", "hd", "uhd", "4k", "fhd", "مباشر", "مباراة",
@@ -221,11 +232,11 @@ extension MatchEngine {
             .joined(separator: " ")
     }
 
-    private static func titleTokens(_ normalized: String) -> Set<String> {
+    nonisolated private static func titleTokens(_ normalized: String) -> Set<String> {
         Set(normalized.split(separator: " ").map(String.init).filter { $0.count > 1 })
     }
 
-    private static func titlesMatch(_ a: String, _ b: String) -> Bool {
+    nonisolated private static func titlesMatch(_ a: String, _ b: String) -> Bool {
         if a.isEmpty || b.isEmpty { return false }
         if a == b { return true }
         let tokensA = titleTokens(a)
@@ -237,14 +248,14 @@ extension MatchEngine {
         return Double(shared) / Double(union) >= 0.8
     }
 
-    private static let sportsNeedles = [
+    nonisolated private static let sportsNeedles = [
         " vs ", " v ", " ضد ", "league", "cup", "دوري", "كأس", "كاس",
         "football", "soccer", "sport", "رياض", "مبارا", "champions",
         "premier", "laliga", "la liga", "serie a", "bundesliga",
         "أبطال", "ابطال", "بطولة", "بطوله", "نهائي", "نصف"
     ]
 
-    static func groupMatches(programmes: [EPGProgramme],
+    nonisolated static func groupMatches(programmes: [EPGProgramme],
                              channelNames: [String: String],
                              channels: [SourceChannel]) -> [MatchEvent] {
         // فهارس ربط الدليل بالقنوات: بالمعرّف أولاً ثم بالاسم المنظّف.
