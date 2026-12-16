@@ -265,7 +265,9 @@ extension MatchEngine {
                 name: (name?.isEmpty == false) ? name! : "قناة \(streamId)",
                 group: categoryId.flatMap { categoryNames[$0] },
                 streamId: streamId,
-                directURL: nil
+                directURL: nil,
+                channelNumber: Self.flexInt(item["num"]),
+                epgChannelId: Self.flexString(item["epg_channel_id"])
             ))
         }
         guard !channels.isEmpty else {
@@ -344,7 +346,7 @@ extension MatchEngine {
                           tooLargeMessage: String) async throws -> Data {
         var request = URLRequest(url: url)
         request.timeoutInterval = timeout
-        request.setValue("Moalliq/2.1.1", forHTTPHeaderField: "User-Agent")
+        request.setValue("Moalliq/2.2.0", forHTTPHeaderField: "User-Agent")
         let (data, response) = try await URLSession.shared.data(for: request)
         if let http = response as? HTTPURLResponse {
             if http.statusCode == 401 || http.statusCode == 403 {

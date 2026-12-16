@@ -119,8 +119,19 @@ struct SourceChannel: Identifiable, Equatable {
     let group: String?
     let streamId: Int?
     let directURL: String?
+    /// رقم القناة في الاشتراك كما يبلّغه الخادم (حقل num) إن توفر.
+    var channelNumber: Int? = nil
+    /// معرّف القناة في دليل البرامج EPG (حقل epg_channel_id) إن توفر.
+    var epgChannelId: String? = nil
 
     var id: String { sourceId.uuidString + "|" + key }
+
+    /// رقم القناة كما يظهر للمستخدم: num إن وُجد، وإلا stream_id موسوماً بوضوح.
+    var numberLabel: String? {
+        if let channelNumber { return "رقم \(channelNumber)" }
+        if let streamId { return "معرّف \(streamId)" }
+        return nil
+    }
 }
 
 /// لقطة قناة مفضلة أو حديثة، محفوظة محلياً بلا أي رابط أو كلمة مرور.
@@ -196,4 +207,65 @@ struct ConnectionWarning: Identifiable, Equatable {
     let id = UUID()
     let sourceName: String
     let message: String
+}
+
+
+/// برنامج واحد من دليل EPG (XMLTV) لقناة في الاشتراك.
+struct EPGProgramme: Equatable {
+    let epgChannelId: String
+    let title: String
+    let description: String?
+    let start: Date
+    let stop: Date
+}
+
+/// قناة تنقل مباراة معينة، مع تخمين لغة تعليقها من اسمها وتصنيفها.
+struct MatchChannelEntry: Identifiable, Equatable {
+    let channel: SourceChannel
+    let programmeTitle: String
+    let languageGuess: String
+    /// أُضيفت يدوياً لتصحيح تجميع الدليل.
+    var addedManually: Bool = false
+
+    var id: String { channel.id }
+}
+
+/// مباراة/حدث مجمّع من دليل اليوم: عنوان ووقت والقنوات الناقلة.
+struct MatchEvent: Identifiable, Equatable {
+    let id: String
+    let title: String
+    let start: Date
+    let end: Date
+    var entries: [MatchChannelEntry]
+    let isSportsLikely: Bool
+
+    func isLive(now: Date = Date()) -> Bool { now >= start && now < end }
+    func hasEnded(now: Date = Date()) -> Bool { now >= end }
+
+    var languagesSummary: String {
+        var seen: [String] = []
+        for entry in entries where !seen.contains(entry.languageGuess) {
+            seen.append(entry.languageGuess)
+        }
+        return seen.joined(separator: "، ")
+    }
+}
+
+/// تخمين لغة تعليق قناة من اسمها وتصنيفها. تخمين لا يقين، ويُعرض كذلك.
+func guessChannelLanguage(name: String, group: String?) -> String {
+    let text = " " + (name + " " + (group ?? "")).lowercased() + " "
+    let rules: [(String, [String])] = [
+        ("عربي", ["عرب", "arabic", " ar ", "[ar]", "(ar)", "|ar", "ar:", "bein arabic"]),
+        ("إنجليزي", ["english", " en ", "[en]", "(en)", "|en", "eng "]),
+        ("فرنسي", ["français", "francais", "french", " fr ", "[fr]", "(fr)"]),
+        ("إسباني", ["español", "espanol", "spanish", " es ", "[es]", "(es)"]),
+        ("ألماني", ["deutsch", "german", " de ", "[de]", "(de)"]),
+        ("تركي", ["türkçe", "turkce", "turkish", " tr ", "[tr]", "(tr)"]),
+        ("برتغالي", ["português", "portugues", "portuguese", " pt ", "[pt]"]),
+        ("إيطالي", ["italiano", "italian", " it ", "[it]", "(it)"])
+    ]
+    for (language, needles) in rules {
+        if needles.contains(where: { text.contains($0) }) { return language }
+    }
+    return "غير معروف"
 }

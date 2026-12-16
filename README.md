@@ -8,7 +8,7 @@
 
 **Watch the match with the channel's picture and Arabic commentary audio, in sync.**
 
-الإصدار 2.1.1 · آيفون · iOS 18 فأحدث
+الإصدار 2.2.0 · آيفون · iOS 18 فأحدث
 
 > [!WARNING]
 > **هذا المشروع قيد التطوير.** المزايا والواجهة قد تتغير، وبعض الخصائص لم تُختبر بعد على جميع المزوّدين والأجهزة. استخدمه على مسؤوليتك، وشارك ملاحظاتك لتحسينه.
@@ -32,6 +32,8 @@
 
 - مصادر قنوات متعددة محفوظة بأسماء: اشتراك IPTV ‏(Xtream: خادم واسم مستخدم وكلمة مرور في Keychain، مع التحقق من الحساب وحالته وتاريخ انتهائه) وقوائم M3U، وعدد قنوات كل مصدر ظاهر، ويمكن أن تكون قناة الصورة من مصدر وقناة الصوت من مصدر آخر.
 - **وضع الاتصال الواحد:** يقرأ التطبيق حد الاتصالات `max_connections` من حساب Xtream ويعرضه. الحقيقة بصدق: قناتان مختلفتان من الخادم نفسه = بثّان = اتصالان عند المزوّد، ولا توجد حيلة محلية تلغي ذلك. الحلول الثلاثة: (١) مسار صوت عربي داخل قناة الفيديو نفسها إن احتوت مسارات متعددة، يُختار تلقائياً إن وُجد مع منتقٍ يدوي، فيعمل باتصال واحد ومزامنة كاملة ويُغلق مشغّل الصوت الخارجي؛ (٢) تحذير قبل فتح بث ثانٍ من مصدر حدّه 1 مع خيارات المتابعة على مسؤوليتك أو صوت من مصدر آخر أو تجربة المسارات الداخلية، ووضع «اتصال واحد» مفعّل افتراضياً يمنع البث الثاني دون تأكيد صريح؛ (٣) اختيار الصوت من مصدر مختلف (قائمة صوتية أو اشتراك ثانٍ أو رابط مباشر) فلا يستهلك اتصالاً من اشتراك الصورة، وهو الاقتراح الافتراضي عند حد 1. حالة الاتصالات ظاهرة دائماً: «اتصال واحد» أو «اتصالان من المصدر نفسه» أو «مصدران مختلفان»، وعند الإيقاف أو تبديل القناة يُغلق البث السابق فوراً حتى لا يبقى اتصال معلّق.
+- **مباريات اليوم:** قسم في الأعلى يبني مباريات اليوم من دليل برامج اشتراك Xtream ‏(EPG/XMLTV): الجارية الآن أولاً ثم القادمة، وعند فتح مباراة تظهر القنوات الناقلة لها بجميع الأصوات مع **رقم القناة في الاشتراك** وتصنيفها وتخمين لغة تعليقها من اسمها، فتختار الصورة والصوت العربي بضغطة، مع خانة لصق رابط صوت وحفظ كقناة مدمجة باسم المباراة. التجميع التلقائي يعتمد على مطابقة عناوين الدليل وأوقاتها، وهو عند بعض المزوّدين ممتاز وعند آخرين ناقص؛ لذلك يمكنك إضافة قناة يدوياً بالبحث أو إزالة قناة رُبطت خطأ، وإظهار كل برامج اليوم لا الرياضية فقط. إن غاب الدليل من اشتراكك يخبرك التطبيق بصراحة ويبقى البحث اليدوي في القنوات.
+- **تبديل الصوت السريع:** زر «تبديل الصوت» مع المشغّل يفتح لوحة فيها قنوات صوت المباراة الحالية بأرقامها ولغاتها ومسارات الصوت الداخلية وخانة لصق رابط، واختيار أي بديل يبدّل الصوت فقط دون إيقاف الصورة، مع إعادة المزامنة وتحذير الاتصال الواحد عند الحاجة وإغلاق البث الصوتي السابق فوراً.
 - متصفح قنوات ببحث فوري وفلتر تصنيفات، وكل قناة لها زر «صورة» وزر «صوت» مع علامة اختيار خضراء على القناتين المختارتين، ومفضلة ومؤخراً للقنوات.
 - «قناة مدمجة» محفوظة باسم اختياري تجمع مصدر الفيديو ومصدر الصوت وتأخير بدء كل منهما بالملي ثانية (خطوات 100ms) وإزاحة المزامنة، مع حفظ/إلغاء عند إنشائها أو تعديلها. قنوات الاشتراك تُحفظ بمعرّفها واسمها فقط، لا برابطها الكامل.
 - مزامنة تلقائية تحسب فرق التوقيت بين البثين من وسوم EXT-X-PROGRAM-DATE-TIME وتطبّقه، مع إعادة فحص اختيارية كل دقيقة لتصحيح الانحراف، وضبط يدوي يعمل فوقها للضبط الدقيق، ويظهر مصدر الإزاحة الحالية: تلقائية أم يدوية.
@@ -52,7 +54,8 @@
 3. إن كان حد اشتراكك اتصالاً واحداً، جرّب أولاً مسار الصوت العربي داخل قناة الفيديو من بطاقة «الاتصال والصوت الداخلي» (اتصال واحد ومزامنة كاملة)، أو اختر الصوت من مصدر آخر. قناتان من الاشتراك نفسه قد تُحسبان اتصالين وسيحذّرك التطبيق قبل فتح البث الثاني.
 4. اضغط «تشغيل المباراة» ثم «مزامنة تلقائية» للصوت الخارجي. يبدأ الطرفان من الحافة الحية، وصوت القناة الأصلي مكتوم.
 5. إن سبق التعليقُ الصورة أو تأخر عنها، اضبط يدوياً ‎+‎/‎-‎ حتى يتطابقا، وفعّل إعادة الفحص التلقائية إن أردت تصحيح الانحراف كل دقيقة.
-6. احفظ اختيارك «قناة مدمجة» باسم اختياري مع تأخير بدء كل مصدر بالملي ثانية، لاستعادتها بضغطة قبل كل مباراة.
+6. أو من «مباريات اليوم» حمّل دليل اشتراكك، افتح المباراة، واختر قناة الصورة وقناة الصوت من الناقلة بأرقامها، وبدّل الصوت أثناء المشاهدة بزر «تبديل الصوت» دون قطع الصورة.
+7. احفظ اختيارك «قناة مدمجة» باسم اختياري مع تأخير بدء كل مصدر بالملي ثانية، لاستعادتها بضغطة قبل كل مباراة.
 
 ### حدود المزامنة في البث الحي — بصدق
 
@@ -89,6 +92,8 @@ Moalliq is an iPhone match player that syncs a live video channel (m3u8) with a 
 
 - Multiple named channel sources: IPTV subscriptions (Xtream: host, username, password in Keychain, with account status and expiry check) and M3U playlists, each showing its channel count; the picture channel and audio channel can come from different sources.
 - **Single-connection mode:** the app reads `max_connections` from the Xtream account and shows it. Honestly: two different channels from the same server are two streams and count as two connections with the provider; no local trick changes that. The three real solutions: (1) an Arabic audio track inside the video channel itself when it carries multiple audio renditions, auto-selected when present with a manual picker, running on one connection in perfect sync while the external audio player is closed; (2) a warning before opening a second stream from a source limited to 1, offering continue-at-your-own-risk, audio from another source, or trying internal tracks, with single-connection mode on by default blocking the second stream without explicit confirmation; (3) audio from a different source (audio playlist, second subscription, or direct link), which uses no connection from the picture subscription and is the default suggestion at limit 1. Connection state is always shown ("one connection", "two connections from the same source", or "two different sources"), and stopping or switching channels closes the previous stream immediately so no connection stays hanging.
+- **Today's matches:** a top section built from your Xtream subscription's programme guide (EPG/XMLTV): live matches first, then upcoming. Opening a match lists its carrying channels in every commentary language with each **channel's number in your subscription**, its category, and a language guess from its name, so you pick picture and Arabic audio in one tap, with a paste-audio-link box and save-as-merged-channel under the match name. Automatic grouping matches guide titles and times; it is excellent with some providers and incomplete with others, so you can add a channel manually by search, remove a wrongly linked one, or show all of today's programmes instead of sports only. If your subscription has no guide, the app says so plainly and manual channel search remains.
+- **Quick audio switch:** a "تبديل الصوت" (Switch audio) button by the player opens a panel with the current match's audio channels (numbers and languages), internal audio tracks, and a paste-link box; picking any alternative switches audio only without stopping the picture, reapplying sync and the single-connection warning when needed and closing the previous audio stream immediately.
 - Channel browser with instant search and category filter; every channel has "صورة" (picture) and "صوت" (audio) buttons with a green check on the two selected channels, plus channel favorites and recents.
 - Saved "merged channel" with an optional name combining the video source, audio source, each source's start delay in milliseconds (100 ms steps), and the sync offset, with save/cancel when creating or editing. Subscription channels are stored by ID and name only, never by full URL.
 - Automatic sync that measures the timing difference between the two streams from EXT-X-PROGRAM-DATE-TIME tags and applies it, with optional per-minute drift recheck, manual fine-tuning on top, and a label showing whether the current offset is automatic or manual.
@@ -109,7 +114,8 @@ Moalliq is an iPhone match player that syncs a live video channel (m3u8) with a 
 3. If your subscription allows only one connection, first try the Arabic audio track inside the video channel from the connection card (one connection, perfect sync), or pick audio from another source. Two channels from the same subscription may count as two connections, and the app warns before opening the second stream.
 4. Tap "تشغيل المباراة" (Play match), then "مزامنة تلقائية" (Automatic sync) for external audio. Both streams start at the live edge with the original sound muted.
 5. If commentary is ahead of or behind the picture, fine-tune manually with +/-, and enable the automatic recheck to correct drift every minute.
-6. Save your choice as a "merged channel" with an optional name and each source's start delay in milliseconds, to restore it in one tap before every match.
+6. Or load your subscription guide in "مباريات اليوم" (Today's matches), open the match, pick picture and audio from its carrying channels by number, and switch audio during the match with the switch-audio button without cutting the picture.
+7. Save your choice as a "merged channel" with an optional name and each source's start delay in milliseconds, to restore it in one tap before every match.
 
 ### Live-sync limits — honestly
 

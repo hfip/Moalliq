@@ -24,6 +24,13 @@ struct ContentView: View {
     @State private var channelTab = 0
     @State private var categoryFilter: String?
 
+    // مباريات اليوم وتبديل الصوت السريع
+    @State private var showMatchDetail = false
+    @State private var showAudioSwitch = false
+    @State private var matchAddSearch = ""
+    @State private var matchPasteLink = ""
+    @State private var switchPasteLink = ""
+
     // محرر القناة المدمجة
     @State private var showMergedEditor = false
     @State private var editingSetupId: UUID?
@@ -37,6 +44,7 @@ struct ContentView: View {
                 header
                 playerCard
                 controlsCard
+                matchesCard
                 connectionCard
                 howToCard
                 sourcesCard
@@ -64,6 +72,12 @@ struct ContentView: View {
         }
         .sheet(isPresented: $showMergedEditor) {
             mergedEditorSheet
+        }
+        .sheet(isPresented: $showMatchDetail) {
+            matchDetailSheet
+        }
+        .sheet(isPresented: $showAudioSwitch) {
+            audioSwitchSheet
         }
         .confirmationDialog(
             "تحذير: حد الاتصالات واحد",
@@ -177,6 +191,15 @@ struct ContentView: View {
                 .buttonStyle(.bordered)
                 .disabled(!engine.hasAnyStream)
             }
+
+            Button {
+                showAudioSwitch = true
+            } label: {
+                Label("تبديل الصوت", systemImage: "speaker.wave.2.bubble")
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.bordered)
+            .disabled(!engine.hasVideo)
 
             if let remaining = engine.waitRemaining {
                 HStack(spacing: 8) {
@@ -304,6 +327,7 @@ struct ContentView: View {
             Text("٣ — إن كان حد اشتراكك اتصالاً واحداً: جرّب أولاً مسار الصوت العربي داخل قناة الفيديو من بطاقة «الاتصال والصوت الداخلي»، أو اختر الصوت من مصدر آخر؛ قناتان من الاشتراك نفسه قد تُحسبان اتصالين.")
             Text("٤ — اضغط «تشغيل المباراة» ثم «مزامنة تلقائية» للصوت الخارجي؛ وإن سبق التعليق الصورة أو تأخر، اضبط يدوياً حتى يتطابقا. الصوت الداخلي لا يحتاج مزامنة.")
             Text("٥ — احفظ اختيارك «قناة مدمجة» باسم اختياري مع تأخير بدء كل مصدر، لاستعادتها بضغطة قبل كل مباراة.")
+            Text("٦ — أو من «مباريات اليوم»: حمّل دليل اشتراكك، افتح المباراة، واختر قناة الصورة وقناة الصوت من القنوات الناقلة بأرقامها، وبدّل الصوت أثناء المشاهدة بزر «تبديل الصوت» دون قطع الصورة.")
         }
         .font(.footnote)
         .foregroundStyle(.secondary)
@@ -496,6 +520,426 @@ struct ContentView: View {
         .buttonStyle(.bordered)
         .frame(maxWidth: .infinity)
         .environment(\.layoutDirection, .leftToRight)
+    }
+
+
+    // MARK: - مباريات اليوم من دليل البرامج
+
+    private var matchesCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            sectionTitle("مباريات اليوم")
+
+            if engine.xtreamSources.isEmpty {
+                Text("أضف اشتراك IPTV (Xtream) في بطاقة «مصادر القنوات» أولاً؛ مباريات اليوم تُبنى من دليل برامج اشتراكك، والقنوات الناقلة لكل مباراة تظهر بأرقامها ولغاتها.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            } else {
+                Picker("مصدر الدليل", selection: Binding(
+                    get: { engine.matchesSourceId ?? engine.xtreamSources.first?.id },
+                    set: { engine.setMatchesSourceId($0) }
+                )) {
+                    ForEach(engine.xtreamSources) { source in
+                        Text(source.name).tag(Optional(source.id))
+                    }
+                }
+                .pickerStyle(.menu)
+
+                Button {
+                    if let source = engine.xtreamSources.first(where: { $0.id == engine.matchesSourceId })
+                        ?? engine.xtreamSources.first {
+                        engine.loadMatches(source: source)
+                    }
+                } label: {
+                    if engine.isLoadingMatches {
+                        HStack {
+                            ProgressView()
+                            Text("جارٍ تحميل دليل اليوم وتجميع المباريات…")
+                        }
+                        .frame(maxWidth: .infinity)
+                    } else {
+                        Label(engine.matches.isEmpty ? "تحميل مباريات اليوم" : "تحديث مباريات اليوم",
+                              systemImage: "calendar.badge.clock")
+                            .frame(maxWidth: .infinity)
+                    }
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(engine.isLoadingMatches)
+
+                Toggle("إظهار كل برامج اليوم، لا الرياضية فقط", isOn: $engine.showAllProgrammes)
+                    .font(.subheadline)
+                    .foregroundStyle(.white)
+
+                if let message = engine.matchesMessage {
+                    Text(message)
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+
+                if !engine.matches.isEmpty, engine.visibleMatches.isEmpty {
+                    Text("لا أحداث رياضية مرجحة في دليل اليوم. فعّل «إظهار كل برامج اليوم» أو ابحث يدوياً في القنوات بالأسفل.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+
+                ForEach(Array(engine.visibleMatches.prefix(50))) { match in
+                    Button {
+                        engine.openMatch(match)
+                        matchAddSearch = ""
+                        matchPasteLink = ""
+                        showMatchDetail = true
+                    } label: {
+                        matchRow(match)
+                    }
+                }
+                if engine.visibleMatches.count > 50 {
+                    Text("يظهر أول 50 حدثاً؛ الجارية الآن أولاً ثم الأقرب بدءاً.")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
+        .cardStyle()
+    }
+
+    private func matchStatusText(_ match: MatchEvent) -> String {
+        let now = Date()
+        let formatter = DateFormatter()
+        formatter.dateFormat = "HH:mm"
+        formatter.locale = Locale(identifier: "ar")
+        if match.isLive(now: now) {
+            return "جارية الآن · بدأت \(formatter.string(from: match.start))"
+        }
+        if match.start > now {
+            let minutes = Int(match.start.timeIntervalSince(now) / 60)
+            if minutes < 60 {
+                return "تبدأ بعد \(max(minutes, 1)) دقيقة · \(formatter.string(from: match.start))"
+            }
+            return "تبدأ \(formatter.string(from: match.start)) · بعد \(minutes / 60) ساعة و\(minutes % 60) دقيقة"
+        }
+        return "انتهت · \(formatter.string(from: match.start))"
+    }
+
+    private func matchRow(_ match: MatchEvent) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: match.isLive() ? "dot.radiowaves.left.and.right" : "sportscourt")
+                .foregroundStyle(match.isLive() ? .red : .secondary)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(match.title)
+                    .font(.subheadline.bold())
+                    .foregroundStyle(.white)
+                    .lineLimit(2)
+                    .multilineTextAlignment(.leading)
+                Text("\(matchStatusText(match)) · \(match.entries.count) قناة ناقلة")
+                    .font(.caption2)
+                    .foregroundStyle(match.isLive() ? .red : .secondary)
+                if !match.languagesSummary.isEmpty {
+                    Text("الأصوات: \(match.languagesSummary) (تخمين من أسماء القنوات)")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            Image(systemName: "chevron.left")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+        .padding(10)
+        .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 10))
+    }
+
+    /// شاشة مباراة: القنوات الناقلة بأرقامها ولغاتها واختيار الصورة والصوت.
+    private var matchDetailSheet: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    if let match = engine.currentMatch {
+                        Text(match.title)
+                            .font(.title3.bold())
+                            .foregroundStyle(.white)
+                        Text(matchStatusText(match))
+                            .font(.subheadline)
+                            .foregroundStyle(match.isLive() ? .red : .secondary)
+                        Text("اختر قناة الصورة بزر «صورة» وقناة التعليق بزر «صوت». الرقم هو رقم القناة في اشتراكك، واللغة تخمين من اسم القناة وتصنيفها لا يقين.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+
+                        selectionSummary
+
+                        ForEach(match.entries) { entry in
+                            matchEntryRow(entry, removable: true)
+                        }
+                        if match.entries.isEmpty {
+                            Text("لا قنوات ناقلة مربوطة بهذه المباراة الآن. أضف قناة يدوياً بالبحث بالأسفل.")
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                        }
+
+                        Divider().overlay(Color.white.opacity(0.12))
+
+                        Text("لصق رابط صوت مباشر")
+                            .font(.subheadline.bold())
+                            .foregroundStyle(.white)
+                        HStack {
+                            TextField("رابط صوت التعليق", text: $matchPasteLink)
+                                .textFieldStyle(.roundedBorder)
+                                .autocorrectionDisabled()
+                                .textInputAutocapitalization(.never)
+                                .environment(\.layoutDirection, .leftToRight)
+                            Button("الصق") {
+                                if let text = UIPasteboard.general.string {
+                                    matchPasteLink = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                                }
+                            }
+                            .buttonStyle(.bordered)
+                            Button("تشغيل الصوت") {
+                                if engine.switchAudio(toDirectLink: matchPasteLink) {
+                                    showMatchDetail = false
+                                }
+                            }
+                            .buttonStyle(.borderedProminent)
+                        }
+
+                        Divider().overlay(Color.white.opacity(0.12))
+
+                        Text("إضافة قناة يدوياً لتصحيح التجميع")
+                            .font(.subheadline.bold())
+                            .foregroundStyle(.white)
+                        TextField("ابحث في قنوات المصدر", text: $matchAddSearch)
+                            .textFieldStyle(.roundedBorder)
+                            .autocorrectionDisabled()
+                        ForEach(matchAddCandidates) { channel in
+                            HStack(spacing: 8) {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(channel.name)
+                                        .font(.subheadline)
+                                        .foregroundStyle(.white)
+                                        .lineLimit(1)
+                                    Text([channel.numberLabel, channel.group]
+                                        .compactMap { $0 }.joined(separator: " · "))
+                                        .font(.caption2)
+                                        .foregroundStyle(.secondary)
+                                        .lineLimit(1)
+                                }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                Button("إضافة") {
+                                    engine.addChannelToCurrentMatch(channel)
+                                }
+                                .buttonStyle(.bordered)
+                            }
+                        }
+
+                        Button {
+                            if engine.saveMergedChannel(name: match.title,
+                                                        videoURL: videoURLText,
+                                                        audioURL: audioURLText,
+                                                        videoDelayMs: engine.videoDelayMs,
+                                                        audioDelayMs: engine.audioDelayMs) {
+                                showMatchDetail = false
+                            }
+                        } label: {
+                            Label("حفظ كقناة مدمجة باسم المباراة", systemImage: "bookmark")
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.borderedProminent)
+                    } else {
+                        Text("لم تُفتح مباراة بعد.")
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .padding(16)
+            }
+            .background(Color.black.ignoresSafeArea())
+            .navigationTitle("القنوات الناقلة")
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("إغلاق") { showMatchDetail = false }
+                }
+            }
+        }
+        .environment(\.layoutDirection, .rightToLeft)
+        .preferredColorScheme(.dark)
+    }
+
+    private var matchAddCandidates: [SourceChannel] {
+        guard let sourceId = engine.matchesSourceId ?? engine.xtreamSources.first?.id,
+              let channels = engine.channelsBySource[sourceId] else { return [] }
+        let query = matchAddSearch.trimmingCharacters(in: .whitespaces)
+        guard !query.isEmpty else { return [] }
+        let existing = Set(engine.currentMatch?.entries.map { $0.channel.id } ?? [])
+        return Array(channels.filter {
+            !existing.contains($0.id)
+                && ($0.name.localizedCaseInsensitiveContains(query)
+                    || ($0.group?.localizedCaseInsensitiveContains(query) ?? false))
+        }.prefix(30))
+    }
+
+    private func matchEntryRow(_ entry: MatchChannelEntry, removable: Bool) -> some View {
+        let channel = entry.channel
+        let isVideo = engine.isSelected(channel, kind: .video)
+        let isAudio = engine.isSelected(channel, kind: .audio)
+        return HStack(spacing: 8) {
+            if isVideo || isAudio {
+                Image(systemName: "checkmark.circle.fill")
+                    .foregroundStyle(.green)
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                Text(channel.name)
+                    .font(.subheadline)
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+                Text([channel.numberLabel, entry.languageGuess, channel.group,
+                      entry.addedManually ? "مضافة يدوياً" : nil]
+                    .compactMap { $0 }.joined(separator: " · "))
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                if isVideo || isAudio {
+                    Text(isVideo && isAudio ? "مختارة للصورة والصوت" : (isVideo ? "مختارة للصورة" : "مختارة للصوت"))
+                        .font(.caption2.bold())
+                        .foregroundStyle(.green)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            Button("صورة") {
+                engine.selectChannel(channel, as: .video)
+            }
+            .buttonStyle(.bordered)
+            .tint(isVideo ? .green : nil)
+
+            Button("صوت") {
+                engine.switchAudio(to: channel)
+            }
+            .buttonStyle(.bordered)
+            .tint(isAudio ? .green : nil)
+
+            if removable {
+                Button(role: .destructive) {
+                    engine.removeEntryFromCurrentMatch(entry)
+                } label: {
+                    Image(systemName: "minus.circle")
+                }
+            }
+        }
+        .padding(8)
+        .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 10))
+    }
+
+    /// لوحة تبديل الصوت أثناء المشاهدة دون قطع الصورة.
+    private var audioSwitchSheet: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    Text("بدّل صوت التعليق دون إيقاف الصورة. يُغلق البث الصوتي السابق فوراً وتُعاد المزامنة، ويعمل تحذير الاتصال الواحد إن كان الصوت الجديد من اشتراك الصورة نفسه وحدّه 1.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+
+                    if let match = engine.currentMatch, !match.entries.isEmpty {
+                        Text("قنوات صوت مباراة: \(match.title)")
+                            .font(.subheadline.bold())
+                            .foregroundStyle(.white)
+                        ForEach(match.entries) { entry in
+                            HStack(spacing: 8) {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(entry.channel.name)
+                                        .font(.subheadline)
+                                        .foregroundStyle(.white)
+                                        .lineLimit(1)
+                                    Text([entry.channel.numberLabel, entry.languageGuess]
+                                        .compactMap { $0 }.joined(separator: " · "))
+                                        .font(.caption2)
+                                        .foregroundStyle(.secondary)
+                                }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                if engine.isSelected(entry.channel, kind: .audio) {
+                                    Image(systemName: "checkmark.circle.fill")
+                                        .foregroundStyle(.green)
+                                }
+                                Button("استمع") {
+                                    engine.switchAudio(to: entry.channel)
+                                    showAudioSwitch = false
+                                }
+                                .buttonStyle(.borderedProminent)
+                            }
+                            .padding(8)
+                            .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 10))
+                        }
+                    } else {
+                        Text("لا مباراة مفتوحة من «مباريات اليوم» بعد. افتح مباراة من القسم بالأسفل لتظهر قنوات صوتها هنا، أو الصق رابط صوت مباشر.")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+
+                    if !engine.internalAudioTracks.isEmpty {
+                        Divider().overlay(Color.white.opacity(0.12))
+                        Text("مسارات الصوت داخل قناة الفيديو (اتصال واحد)")
+                            .font(.subheadline.bold())
+                            .foregroundStyle(.white)
+                        ForEach(engine.internalAudioTracks) { track in
+                            Button {
+                                engine.selectInternalAudioTrack(track.id)
+                                showAudioSwitch = false
+                            } label: {
+                                HStack(spacing: 8) {
+                                    Image(systemName: engine.useInternalAudio
+                                          && engine.selectedInternalAudioTrackId == track.id
+                                          ? "checkmark.circle.fill" : "circle")
+                                        .foregroundStyle(.green)
+                                    Text(track.displayName)
+                                        .foregroundStyle(.white)
+                                    if track.isArabic {
+                                        Text("عربي")
+                                            .font(.caption.bold())
+                                            .foregroundStyle(.green)
+                                    }
+                                    Spacer()
+                                }
+                            }
+                        }
+                    }
+
+                    Divider().overlay(Color.white.opacity(0.12))
+
+                    Text("لصق رابط صوت مباشر")
+                        .font(.subheadline.bold())
+                        .foregroundStyle(.white)
+                    HStack {
+                        TextField("رابط صوت التعليق", text: $switchPasteLink)
+                            .textFieldStyle(.roundedBorder)
+                            .autocorrectionDisabled()
+                            .textInputAutocapitalization(.never)
+                            .environment(\.layoutDirection, .leftToRight)
+                        Button("الصق") {
+                            if let text = UIPasteboard.general.string {
+                                switchPasteLink = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                            }
+                        }
+                        .buttonStyle(.bordered)
+                        Button("تبديل") {
+                            if engine.switchAudio(toDirectLink: switchPasteLink) {
+                                showAudioSwitch = false
+                            }
+                        }
+                        .buttonStyle(.borderedProminent)
+                    }
+
+                    Text(engine.connectionStatusText + " — " + engine.connectionStatusDetail)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                .padding(16)
+            }
+            .background(Color.black.ignoresSafeArea())
+            .navigationTitle("تبديل الصوت")
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("إغلاق") { showAudioSwitch = false }
+                }
+            }
+        }
+        .environment(\.layoutDirection, .rightToLeft)
+        .preferredColorScheme(.dark)
     }
 
     // MARK: - مصادر القنوات

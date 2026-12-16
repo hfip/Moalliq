@@ -94,6 +94,15 @@ final class MatchEngine: ObservableObject {
     @Published var connectionWarning: ConnectionWarning?
     @Published var connectionMessage: String?
 
+    // مباريات اليوم من دليل البرامج EPG
+    @Published private(set) var matches: [MatchEvent] = []
+    @Published private(set) var isLoadingMatches = false
+    @Published var matchesMessage: String?
+    @Published var showAllProgrammes = false
+    @Published private(set) var matchesSourceId: UUID?
+    /// المباراة المفتوحة حالياً، لتبديل الصوت السريع أثناء المشاهدة.
+    @Published private(set) var currentMatch: MatchEvent?
+
     // القوائم والقنوات
     @Published private(set) var channels: [Channel] = []
     @Published private(set) var playlistKind: StreamKind = .video
@@ -207,7 +216,24 @@ final class MatchEngine: ObservableObject {
         guard let sourceId else { return nil }
         return sources.first(where: { $0.id == sourceId })?.maxConnections
     }
+    func setMatches(_ value: [MatchEvent]) { matches = value }
+    func setIsLoadingMatches(_ value: Bool) { isLoadingMatches = value }
+    func setMatchesSourceId(_ value: UUID?) { matchesSourceId = value }
+    func setCurrentMatch(_ value: MatchEvent?) { currentMatch = value }
     func setOffsetSource(_ value: OffsetSource) { offsetSource = value }
+
+    /// بعد تبديل الصوت أثناء المشاهدة: إعادة تطبيق الإزاحة على الصوت الجديد
+    /// دون إيقاف الصورة. الصوت الجديد يبدأ من الحافة الحية، فيُنتظر الفرق.
+    func reapplyOffsetAfterAudioSwitch() {
+        guard isPlaying, hasVideo, hasAudio, !useInternalAudio else { return }
+        settlePartialWait()
+        cancelWait()
+        appliedOffset = 0
+        let effective = targetOffset + Double(audioDelayMs - videoDelayMs) / 1000.0
+        if effective != 0 {
+            beginWait(delta: effective)
+        }
+    }
     func setIsAutoSyncing(_ value: Bool) { isAutoSyncing = value }
     func setTargetOffsetValue(_ value: Double) { targetOffset = value }
     func persistSetupsPublic() { persistSetups() }

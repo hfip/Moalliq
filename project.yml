@@ -11,12 +11,13 @@ targets:
     platform: iOS
     deploymentTarget: "18.0"
     sources:
-      # Explicit source list for Moalliq 2.1.1 (matches only).
+      # Explicit source list for Moalliq 2.2.0 (matches only).
       - path: App/MoalliqApp.swift
       - path: App/ContentView.swift
       - path: App/MatchEngine.swift
       - path: App/Models.swift
       - path: App/Subscription.swift
+      - path: App/Matches.swift
       - path: Assets.xcassets
     info:
       path: Info.plist
@@ -36,8 +37,8 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.moalliq.app
         PRODUCT_NAME: Moalliq
-        MARKETING_VERSION: "2.1.1"
-        CURRENT_PROJECT_VERSION: "5"
+        MARKETING_VERSION: "2.2.0"
+        CURRENT_PROJECT_VERSION: "6"
         SWIFT_VERSION: "5.0"
         TARGETED_DEVICE_FAMILY: "1"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
