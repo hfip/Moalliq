@@ -48,7 +48,7 @@ extension ContentView {
             HStack(spacing: 6) {
                 Image(systemName: engine.selectedVideoRef == nil ? "tv" : "checkmark.circle.fill")
                     .foregroundStyle(engine.selectedVideoRef == nil ? Color.secondary : Color.green)
-                Text("قناة الصورة: \(engine.selectedVideoRef?.channelName ?? (engine.videoName.isEmpty ? "لم تُختر بعد" : engine.videoName))")
+                Text("الصورة: \(engine.selectedVideoRef?.channelName ?? (engine.videoName.isEmpty ? "لم تُختر بعد" : engine.videoName)) — من \(engine.selectionSourceName(kind: .video))")
                     .font(.subheadline)
                     .foregroundStyle(.white)
                     .lineLimit(1)
@@ -57,11 +57,16 @@ extension ContentView {
                 Image(systemName: engine.selectedAudioRef == nil ? "speaker.wave.2" : "checkmark.circle.fill")
                     .foregroundStyle(engine.selectedAudioRef == nil ? Color.secondary : Color.green)
                 Text(engine.useInternalAudio
-                     ? "قناة الصوت: مسار داخلي في قناة الفيديو (اتصال واحد)"
-                     : "قناة الصوت: \(engine.selectedAudioRef?.channelName ?? (engine.audioName.isEmpty ? "لم تُختر بعد" : engine.audioName))")
+                     ? "الصوت: مسار داخلي في قناة الفيديو (اتصال واحد)"
+                     : "الصوت: \(engine.selectedAudioRef?.channelName ?? (engine.audioName.isEmpty ? "لم تُختر بعد" : engine.audioName)) — من \(engine.selectionSourceName(kind: .audio))")
                     .font(.subheadline)
                     .foregroundStyle(.white)
                     .lineLimit(1)
+            }
+            if engine.selectionsFromDifferentSources {
+                Text("اشتراكان مختلفان: اتصال واحد في كل اشتراك، بلا تحذير.")
+                    .font(.caption.bold())
+                    .foregroundStyle(.green)
             }
         }
         .padding(10)

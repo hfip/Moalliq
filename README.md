@@ -8,7 +8,7 @@
 
 **Watch the match with the channel's picture and Arabic commentary audio, in sync.**
 
-الإصدار 3.1.1 · آيفون · iOS 18 فأحدث
+الإصدار 3.1.2 · آيفون · iOS 18 فأحدث
 
 > [!WARNING]
 > **هذا المشروع قيد التطوير.** المزايا والواجهة قد تتغير، وبعض الخصائص لم تُختبر بعد على جميع المزوّدين والأجهزة. استخدمه على مسؤوليتك، وشارك ملاحظاتك لتحسينه.
@@ -52,6 +52,8 @@
 - **محاولات صيغ بديلة للقنوات:** إن لم تعمل قناة بصيغة رابطها الأولى جرّب التطبيق تلقائياً بدائل مرتبة (.m3u8 ثم بلا امتداد ثم .ts لقنوات Xtream/M3U) مع إغلاق المحاولة الفاشلة قبل البديل حتى لا يتعدد الاتصال، ومهلة 15 ثانية لكل محاولة، وترويسة User-Agent، ورسالة سبب عربية وزر إعادة محاولة عند الفشل النهائي. بصدق: مشغّل iOS يدعم HLS أساساً، وقناة MPEG-TS خام أو ترميز غير مدعوم قد تعمل في مشغّلات أخرى ولا تعمل هنا.
 - **دليل مباريات مبسط:** افتراضياً الجارية والقادمة اليوم فقط دون المنتهية، ببطاقات مدمجة وبحث وفلتر (الآن/اليوم/القادمة/الكل) وعدّاد وعرض المزيد تدريجياً بدل قائمة ضخمة؛ وإظهار كل برامج اليوم يبقى من الإعدادات.
 - **فلتر القنوات الرياضية:** قسم بارز في صفحة القنوات يستخرج القنوات الرياضية من أسمائها وتصنيفاتها (رياضة/سبورت وbeIN Sports وSSC وAD Sports والكأس ودبي/أبوظبي/الشارقة/عمان الرياضية وFootball وF1 وTennis وNBA وUFC وغيرها) بعدّاد، ويعمل مع البحث والتصنيفات والمفضلة والمؤخراً، بتحفظ ضد الإيجابيات الخاطئة.
+- **اشتراكان صريحان — صورة + صوت (3.1.2):** في الإعدادات تعيّن «مصدر الصورة الافتراضي» و«مصدر الصوت الافتراضي» من اشتراكاتك، وثاني مصدر تضيفه يُعيَّن للصوت تلقائياً. الصورة من اشتراك والتعليق من اشتراك ثانٍ يعني اتصالاً واحداً في كل اشتراك، بلا تحذير ولا حظر، وهو حل حد البث الواحد. يظهر مصدر كل اختيار في القنوات والمباريات والمشغّل والمدمجة، وتبديل الصوت السريع يبحث في قنوات اشتراك الصوت الثاني أيضاً، والقنوات المدمجة تستعيد كل مصدر صحيحاً.
+- **إصلاح الصورة (3.1.2):** سطح فيديو بحجم صريح وإعادة ربط دائمة بالمشغّل بعد تبديل التبويب أو إغلاق الشاشة الكاملة، وقفز للحافة الحية قبل النهاية بثانية حتى لا يعلّق الفيديو بلا إطار، وكشف البث الصوتي فقط من مساراته مع تجربة صيغة بديلة أو رسالة صريحة ومؤشر تحميل فوق منطقة الفيديو بدل سواد صامت.
 - **إصلاح أداء 3.1.1:** عولج تعليق صفحة القنوات وأثناء التشغيل: تصنيف القنوات الرياضية يُحسب مرة ويُخزّن، والقوائم المفلترة والعدّاد يُحسبان عند تغيّر البيانات أو البحث فقط لا عند كل إعادة رسم، والقوائم كسولة التحميل، وعدّاد المزامنة ينشر عند تغيّر الثانية فقط، وحفظ مستويات الصوت مؤجل حتى يستقر المنزلق، ومراقبو فشل البث لا يتراكمون، وفحص مسارات الصوت الداخلية عند جاهزية البث مرة واحدة، وتجميع دليل المباريات في الخلفية.
 - **العودة من الخلفية والمقاطعات:** عند العودة من الخلفية أثناء التشغيل تُعاد المزامنة من البث المباشر، وبعد مقاطعة صوت (كمكالمة) يُستأنف التشغيل والمزامنة إن سمح النظام.
 
@@ -59,7 +61,7 @@
 
 1. أضف مصدر قنواتك من تبويب «الإعدادات» في قسم المصادر والاشتراكات: اشتراك IPTV ‏(Xtream) أو قائمة M3U باسم اختياري، ويمكنك إضافة مصادر متعددة.
 2. في تبويب «القنوات» ابحث واختر القناة الأجنبية بزر «صورة» وقناة التعليق العربي بزر «صوت»، ولو من مصدرين مختلفين. أو ضع رابطين مباشرين في بطاقتي الفيديو والصوت.
-3. إن كان حد اشتراكك اتصالاً واحداً، جرّب أولاً مسار الصوت العربي داخل قناة الفيديو من بطاقة «الاتصال والصوت الداخلي» في تبويب «المشغّل» (اتصال واحد ومزامنة كاملة)، أو اختر الصوت من مصدر آخر. قناتان من الاشتراك نفسه قد تُحسبان اتصالين وسيحذّرك التطبيق قبل فتح البث الثاني.
+3. إن كان حد اشتراكك اتصالاً واحداً، أضف اشتراكاً ثانياً وعيّنه «مصدر الصوت الافتراضي» في الإعدادات (يُعيَّن تلقائياً عند إضافته)، فتأتي الصورة من اشتراك والتعليق من الثاني، اتصال واحد في كل اشتراك. أو جرّب مسار الصوت العربي داخل قناة الفيديو من بطاقة «الاتصال والصوت الداخلي». قناتان من الاشتراك نفسه قد تُحسبان اتصالين وسيحذّرك التطبيق قبل فتح البث الثاني.
 4. اضغط «تشغيل المباراة» ثم «مزامنة تلقائية» للصوت الخارجي. يبدأ الطرفان من الحافة الحية، وصوت القناة الأصلي مكتوم.
 5. إن سبق التعليقُ الصورة أو تأخر عنها، اضبط يدوياً ‎+‎/‎-‎ حتى يتطابقا، وفعّل إعادة الفحص التلقائية إن أردت تصحيح الانحراف كل دقيقة.
 6. أو من «مباريات اليوم» حمّل دليل اشتراكك، افتح المباراة، واختر قناة الصورة وقناة الصوت من الناقلة بأرقامها، وبدّل الصوت أثناء المشاهدة بزر «تبديل الصوت» دون قطع الصورة.
@@ -120,13 +122,15 @@ Moalliq is an iPhone match player that syncs a live video channel (m3u8) with a 
 - **Alternative stream-format attempts:** if a channel fails in its first URL format, the app automatically tries ordered alternatives (.m3u8, then no extension, then .ts for Xtream/M3U channels), closing the failed attempt before the next so connections never multiply, with a 15-second timeout per attempt, a User-Agent header, an Arabic reason message, and a retry button on final failure. Honestly: the iOS player chiefly supports HLS, and a raw MPEG-TS channel or unsupported codec may work in other players and not here.
 - **Simplified matches guide:** by default only live and upcoming matches today, finished ones hidden, with compact cards, search, a Now/Today/Upcoming/All filter, a counter, and progressive Show More instead of a huge list; show-all-programmes remains in Settings.
 - **Sports channels filter:** a prominent section on the Channels page extracting sports channels from names and categories (Arabic sports words, beIN Sports, SSC, AD Sports, Alkass, Dubai/Abu Dhabi/Sharjah/Oman Sports, Football, F1, Tennis, NBA, UFC, and more) with a counter, working with search, categories, favorites, and recents, conservatively avoiding false positives.
+- **Two explicit subscriptions — picture + audio (3.1.2):** in Settings you assign a default picture source and a default audio source; the second source you add is assigned to audio automatically. Picture from one subscription and commentary from a second means one connection on each subscription, with no warning or block — the fix for a single-stream limit. Each selection shows its source across Channels, Matches, Player, and Merged; quick audio switch also searches the second subscription's channels, and merged channels restore each source correctly.
+- **Picture fix (3.1.2):** an explicitly sized video surface that always rebinds to the player after tab switches or closing full screen, live-edge seeks that stop a second before the end so video cannot stall frameless, and audio-only stream detection from its tracks with an alternative-format attempt or a plain message plus a loading indicator over the video area instead of silent black.
 - **Background return and interruptions:** returning from the background while playing resyncs from the live edge, and after an audio interruption (such as a call) playback and sync resume when the system allows.
 
 ### How to use
 
 1. Add your channel source in the Settings tab under sources and subscriptions: an IPTV (Xtream) subscription or an M3U playlist with an optional name. You can add multiple sources.
 2. In the Channels tab, search and pick the foreign channel with the "صورة" (picture) button and the Arabic commentary channel with the "صوت" (audio) button — even from two different sources. Or enter two direct links in the video/audio cards.
-3. If your subscription allows only one connection, first try the Arabic audio track inside the video channel from the connection card in the Player tab (one connection, perfect sync), or pick audio from another source. Two channels from the same subscription may count as two connections, and the app warns before opening the second stream.
+3. If your subscription allows only one connection, add a second subscription and assign it as the default audio source in Settings (assigned automatically when added), so picture comes from one subscription and commentary from the second — one connection on each. Or try the Arabic audio track inside the video channel from the connection card. Two channels from the same subscription may count as two connections, and the app warns before opening the second stream.
 4. Tap "تشغيل المباراة" (Play match), then "مزامنة تلقائية" (Automatic sync) for external audio. Both streams start at the live edge with the original sound muted.
 5. If commentary is ahead of or behind the picture, fine-tune manually with +/-, and enable the automatic recheck to correct drift every minute.
 6. Or load your subscription guide in "مباريات اليوم" (Today's matches), open the match, pick picture and audio from its carrying channels by number, and switch audio during the match with the switch-audio button without cutting the picture.

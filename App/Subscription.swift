@@ -99,7 +99,19 @@ extension MatchEngine {
         updated.append(source)
         setSources(updated)
         persistSources()
-        sourceMessage = nil
+        // أدوار صريحة: أول مصدر للصورة، وثاني مصدر مختلف يُعيَّن
+        // تلقائياً مصدراً للصوت حتى يعمل حل الاشتراكين فوراً.
+        if defaultVideoSourceId == nil {
+            setDefaultSource(source.id, kind: .video)
+        }
+        if sources.count >= 2,
+           defaultAudioSourceId == nil || defaultAudioSourceId == defaultVideoSourceId,
+           source.id != defaultVideoSourceId {
+            setDefaultSource(source.id, kind: .audio)
+            sourceMessage = "عيّنت «\(source.name)» مصدر الصوت الافتراضي: الصورة من اشتراك والصوت من اشتراك ثانٍ، اتصال واحد في كل اشتراك."
+        } else {
+            sourceMessage = nil
+        }
         loadChannels(for: source)
         return true
     }
@@ -108,6 +120,8 @@ extension MatchEngine {
         if selectedVideoRef?.sourceId == source.id { closeStream(kind: .video) }
         if selectedAudioRef?.sourceId == source.id { closeStream(kind: .audio) }
         setSources(sources.filter { $0.id != source.id })
+        if defaultVideoSourceId == source.id { setDefaultSource(nil, kind: .video) }
+        if defaultAudioSourceId == source.id { setDefaultSource(nil, kind: .audio) }
         persistSources()
         KeychainStore.delete(sourceId: source.id)
         setChannels([], for: source.id)
@@ -346,7 +360,7 @@ extension MatchEngine {
                           tooLargeMessage: String) async throws -> Data {
         var request = URLRequest(url: url)
         request.timeoutInterval = timeout
-        request.setValue("Moalliq/3.1.1", forHTTPHeaderField: "User-Agent")
+        request.setValue("Moalliq/3.1.2", forHTTPHeaderField: "User-Agent")
         let (data, response) = try await URLSession.shared.data(for: request)
         if let http = response as? HTTPURLResponse {
             if http.statusCode == 401 || http.statusCode == 403 {

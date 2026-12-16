@@ -84,10 +84,52 @@ extension ContentView {
                     }
                 )) {
                     ForEach(engine.sources) { source in
-                        Text(source.name).tag(Optional(source.id))
+                        Text(engine.sourceRoleText(source).map { "\(source.name) — \($0)" }
+                             ?? source.name)
+                            .tag(Optional(source.id))
                     }
                 }
                 .pickerStyle(.menu)
+
+                HStack(spacing: 8) {
+                    Button {
+                        if let source = engine.defaultVideoSource {
+                            selectedSourceId = source.id
+                            categoryFilter = nil
+                            if engine.channelsBySource[source.id] == nil {
+                                engine.loadChannels(for: source)
+                            }
+                        }
+                    } label: {
+                        Label("تصفح مصدر الصورة", systemImage: "tv")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.bordered)
+                    Button {
+                        if let source = engine.defaultAudioSource {
+                            selectedSourceId = source.id
+                            categoryFilter = nil
+                            sportsOnly = true
+                            if engine.channelsBySource[source.id] == nil {
+                                engine.loadChannels(for: source)
+                            }
+                        }
+                    } label: {
+                        Label("تصفح مصدر الصوت", systemImage: "speaker.wave.2")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.bordered)
+                }
+                if engine.sources.count >= 2,
+                   engine.defaultVideoSource?.id != engine.defaultAudioSource?.id {
+                    Text("الصورة من «\(engine.defaultVideoSource?.name ?? "")» والصوت من «\(engine.defaultAudioSource?.name ?? "")»: اتصال واحد في كل اشتراك. اختر الصورة من مصدرها ثم بدّل لمصدر الصوت واختر التعليق.")
+                        .font(.caption)
+                        .foregroundStyle(.green)
+                } else if engine.sources.count == 1 {
+                    Text("عندك مصدر واحد؛ إن كان حدّه اتصالاً واحداً فأضف اشتراكاً ثانياً من الإعدادات وعيّنه مصدر الصوت الافتراضي.")
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                }
 
                 Picker("عرض القنوات", selection: $channelTab) {
                     Text("الكل").tag(0)

@@ -72,10 +72,14 @@ extension ContentView {
     }
 
     func mergedSubtitle(_ setup: MatchSetup) -> String {
-        let video = setup.videoRef?.channelName ?? "رابط فيديو"
+        let videoName = setup.videoRef?.channelName ?? "رابط فيديو"
+        let videoSource = engine.sourceName(forSourceId: setup.videoRef?.sourceId)
+        let video = videoSource.map { "\(videoName) (من \($0))" } ?? videoName
+        let audioName = setup.audioRef?.channelName ?? "رابط صوت"
+        let audioSource = engine.sourceName(forSourceId: setup.audioRef?.sourceId)
         let audio = setup.useInternalAudio == true
             ? "مسار صوت داخلي (اتصال واحد)"
-            : (setup.audioRef?.channelName ?? "رابط صوت")
+            : (audioSource.map { "\(audioName) (من \($0))" } ?? audioName)
         return "صورة: \(video) · صوت: \(audio) · تأخير الصورة \(setup.effectiveVideoDelayMs)ms · تأخير الصوت \(setup.effectiveAudioDelayMs)ms · \(offsetDescription(setup.offsetSeconds))"
     }
 
@@ -86,13 +90,11 @@ extension ContentView {
                 Section("القناة المدمجة") {
                     TextField("الاسم (اختياري)", text: $mergedName)
                     LabeledContent("قناة الصورة",
-                                   value: engine.selectedVideoRef?.channelName
-                                       ?? (engine.videoName.isEmpty ? "لم تُختر" : engine.videoName))
+                                   value: "\(engine.selectedVideoRef?.channelName ?? (engine.videoName.isEmpty ? "لم تُختر" : engine.videoName)) — من \(engine.selectionSourceName(kind: .video))")
                     LabeledContent("قناة الصوت",
                                    value: engine.useInternalAudio
                                        ? "مسار داخلي في قناة الفيديو (اتصال واحد)"
-                                       : (engine.selectedAudioRef?.channelName
-                                           ?? (engine.audioName.isEmpty ? "لم تُختر" : engine.audioName)))
+                                       : "\(engine.selectedAudioRef?.channelName ?? (engine.audioName.isEmpty ? "لم تُختر" : engine.audioName)) — من \(engine.selectionSourceName(kind: .audio))")
                     LabeledContent("إزاحة المزامنة",
                                    value: "\(Int(engine.targetOffset)) ثانية (\(engine.offsetSource.title))")
                 }

@@ -66,7 +66,9 @@ extension ContentView {
                     set: { engine.setMatchesSourceId($0) }
                 )) {
                     ForEach(engine.xtreamSources) { source in
-                        Text(source.name).tag(Optional(source.id))
+                        Text(engine.sourceRoleText(source).map { "\(source.name) — \($0)" }
+                             ?? source.name)
+                            .tag(Optional(source.id))
                     }
                 }
                 .pickerStyle(.menu)
@@ -209,11 +211,30 @@ extension ContentView {
                         Text(matchStatusText(match))
                             .font(.subheadline)
                             .foregroundStyle(match.isLive() ? Color.red : Color.secondary)
-                        Text("اختر قناة الصورة بزر «صورة» وقناة التعليق بزر «صوت». الرقم هو رقم القناة في اشتراكك، واللغة تخمين من اسم القناة وتصنيفها لا يقين.")
+                        Text("اختر قناة الصورة بزر «صورة» وقناة التعليق بزر «صوت». الرقم هو رقم القناة في اشتراكها، واللغة تخمين من اسم القناة وتصنيفها لا يقين. إن كان اشتراك الصورة حدّه بث واحد، خذ الصوت من اشتراكك الثاني بالزر بالأسفل.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
 
                         selectionSummary
+
+                        if let audioSource = engine.defaultAudioSource,
+                           audioSource.id != engine.defaultVideoSource?.id {
+                            Button {
+                                selectedSourceId = audioSource.id
+                                categoryFilter = nil
+                                sportsOnly = true
+                                if engine.channelsBySource[audioSource.id] == nil {
+                                    engine.loadChannels(for: audioSource)
+                                }
+                                showMatchDetail = false
+                                selectedTab = .channels
+                            } label: {
+                                Label("اختيار الصوت من اشتراك الصوت «\(audioSource.name)»",
+                                      systemImage: "speaker.wave.2")
+                                    .frame(maxWidth: .infinity)
+                            }
+                            .buttonStyle(.borderedProminent)
+                        }
 
                         ForEach(match.entries) { entry in
                             matchEntryRow(entry, removable: true)
@@ -338,6 +359,7 @@ extension ContentView {
                     .foregroundStyle(.white)
                     .lineLimit(1)
                 Text([channel.numberLabel, entry.languageGuess, channel.group,
+                      engine.sourceName(forSourceId: channel.sourceId),
                       entry.addedManually ? "مضافة يدوياً" : nil]
                     .compactMap { $0 }.joined(separator: " · "))
                     .font(.caption2)

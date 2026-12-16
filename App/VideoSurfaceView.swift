@@ -12,39 +12,76 @@ struct VideoSurfaceView: UIViewRepresentable {
     var isActive: Bool = true
     var onLayerReady: ((AVPlayerLayer) -> Void)?
 
-    /// يتذكر آخر طبقة أُبلغ عنها حتى لا يُستدعى onLayerReady
-    /// (ومعه configure لـPiP) عند كل تحديث واجهة أثناء التشغيل.
-    final class Coordinator {
-        weak var reportedLayer: AVPlayerLayer?
-    }
+    final class Coordinator {}
 
     func makeCoordinator() -> Coordinator { Coordinator() }
+
+    /// حجم صريح من مقترح SwiftUI: بلا هذا قد ينهار إطار العرض
+    /// (لا حجم جوهري لطبقة AVPlayerLayer) فيُسمع الصوت ولا تظهر صورة.
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: PlayerLayerView,
+                      context: Context) -> CGSize {
+        CGSize(width: proposal.width ?? 320, height: proposal.height ?? 180)
+    }
 
     func makeUIView(context: Context) -> PlayerLayerView {
         let view = PlayerLayerView()
         view.backgroundColor = .black
+        view.clipsToBounds = true
+        view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         view.playerLayer.videoGravity = .resizeAspect
-        view.playerLayer.player = isActive ? player : nil
-        context.coordinator.reportedLayer = view.playerLayer
+        view.playerLayer.backgroundColor = UIColor.black.cgColor
+        view.setPlayer(isActive ? player : nil)
         onLayerReady?(view.playerLayer)
         return view
     }
 
     func updateUIView(_ view: PlayerLayerView, context: Context) {
-        let target = isActive ? player : nil
-        if view.playerLayer.player !== target {
-            view.playerLayer.player = target
-        }
-        if context.coordinator.reportedLayer !== view.playerLayer {
-            context.coordinator.reportedLayer = view.playerLayer
-            onLayerReady?(view.playerLayer)
-        }
+        // إعادة ربط دائمة رخيصة (فحص هوية فقط): تضمن عودة الصورة بعد
+        // تبديل تبويب أو إغلاق الشاشة الكاملة أو إعادة إنشاء العرض،
+        // دون حلقات تحديث. مدير PiP نفسه يتجاهل الطبقة نفسها.
+        view.setPlayer(isActive ? player : nil)
+        view.playerLayer.frame = view.bounds
+        onLayerReady?(view.playerLayer)
+    }
+
+    static func dismantleUIView(_ view: PlayerLayerView, coordinator: Coordinator) {
+        view.setPlayer(nil)
     }
 }
 
 final class PlayerLayerView: UIView {
     override class var layerClass: AnyClass { AVPlayerLayer.self }
     var playerLayer: AVPlayerLayer { layer as! AVPlayerLayer }
+
+    /// المشغّل المطلوب عرضه؛ يُعاد ربطه عند عودة العرض للنافذة.
+    private weak var desiredPlayer: AVPlayer?
+
+    func setPlayer(_ player: AVPlayer?) {
+        desiredPlayer = player
+        if playerLayer.player !== player {
+            playerLayer.player = player
+        }
+        playerLayer.frame = bounds
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        playerLayer.frame = bounds
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if window != nil {
+            if playerLayer.player !== desiredPlayer {
+                playerLayer.player = desiredPlayer
+            }
+            playerLayer.frame = bounds
+        }
+    }
+
+    override var intrinsicContentSize: CGSize {
+        CGSize(width: UIView.noIntrinsicMetric, height: UIView.noIntrinsicMetric)
+    }
 }
 
 /// مدير صورة داخل صورة على طبقة الفيديو المدمجة نفسها.
@@ -64,6 +101,12 @@ final class PictureInPictureManager: NSObject, ObservableObject,
             return
         }
         if self.layer === layer, controller != nil {
+            // الطبقة نفسها: لا إعادة إنشاء، فقط تحديث إمكانية PiP
+            // إن تغيّرت (مثلاً بعد ربط المشغّل أو جاهزية البث).
+            let possible = controller?.isPictureInPicturePossible ?? false
+            if isPossible != possible {
+                Task { @MainActor [weak self] in self?.isPossible = possible }
+            }
             return
         }
         self.layer = layer

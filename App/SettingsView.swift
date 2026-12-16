@@ -6,6 +6,43 @@ extension ContentView {
         VStack(alignment: .leading, spacing: 12) {
             sectionTitle("مصادر القنوات")
 
+            VStack(alignment: .leading, spacing: 6) {
+                Text("اشتراكان: صورة + صوت")
+                    .font(.subheadline.bold())
+                    .foregroundStyle(.white)
+                Text("إن كان اشتراكك يدعم بثاً واحداً، أضف اشتراكاً ثانياً: عيّن الأول مصدر الصورة الافتراضي والثاني مصدر الصوت الافتراضي. عندها تختار الصورة من اشتراك والتعليق من الاشتراك الثاني، فيُحسب اتصال واحد في كل اشتراك، بلا تحذير ولا حظر.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                if !engine.sources.isEmpty {
+                    Picker("مصدر الصورة الافتراضي", selection: Binding(
+                        get: { engine.defaultVideoSource?.id },
+                        set: { engine.setDefaultSource($0, kind: .video) }
+                    )) {
+                        ForEach(engine.sources) { source in
+                            Text(source.name).tag(Optional(source.id))
+                        }
+                    }
+                    .pickerStyle(.menu)
+                    Picker("مصدر الصوت الافتراضي", selection: Binding(
+                        get: { engine.defaultAudioSource?.id },
+                        set: { engine.setDefaultSource($0, kind: .audio) }
+                    )) {
+                        ForEach(engine.sources) { source in
+                            Text(source.name).tag(Optional(source.id))
+                        }
+                    }
+                    .pickerStyle(.menu)
+                    if engine.sources.count >= 2,
+                       engine.defaultVideoSource?.id == engine.defaultAudioSource?.id {
+                        Text("تنبيه: مصدرا الصورة والصوت الافتراضيان هما المصدر نفسه؛ عيّن مصدراً مختلفاً للصوت لحل حد البث الواحد.")
+                            .font(.caption)
+                            .foregroundStyle(.orange)
+                    }
+                }
+            }
+            .padding(10)
+            .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 12))
+
             if engine.sources.isEmpty {
                 Text("لا مصادر محفوظة بعد. أضف اشتراك IPTV أو قائمة M3U بالأسفل؛ يمكنك إضافة مصادر متعددة واختيار الصورة من مصدر والصوت من آخر.")
                     .font(.footnote)
@@ -30,6 +67,12 @@ extension ContentView {
                                         Image(systemName: "checkmark.circle.fill")
                                             .foregroundStyle(.green)
                                     }
+                                }
+                                if let role = engine.sourceRoleText(source) {
+                                    Text(role)
+                                        .font(.caption2.bold())
+                                        .foregroundStyle(.green)
+                                        .lineLimit(1)
                                 }
                                 Text(sourceSubtitle(source))
                                     .font(.caption2)
@@ -162,7 +205,7 @@ extension ContentView {
             sectionTitle("طريقة الاستخدام")
             Text("١ — أضف مصدر قنواتك: اشتراك IPTV (Xtream) أو قائمة M3U باسم، ويمكنك إضافة مصادر متعددة.")
             Text("٢ — من قائمة القنوات اختر القناة الأجنبية بزر «صورة» وقناة التعليق العربي بزر «صوت»، ولو من مصدرين مختلفين.")
-            Text("٣ — إن كان حد اشتراكك اتصالاً واحداً: جرّب أولاً مسار الصوت العربي داخل قناة الفيديو من بطاقة «الاتصال والصوت الداخلي»، أو اختر الصوت من مصدر آخر؛ قناتان من الاشتراك نفسه قد تُحسبان اتصالين.")
+            Text("٣ — إن كان حد اشتراكك اتصالاً واحداً: أضف اشتراكاً ثانياً وعيّنه «مصدر الصوت الافتراضي» من قسم المصادر، فتأتي الصورة من اشتراك والتعليق من الثاني، اتصال واحد في كل اشتراك. أو جرّب مسار الصوت العربي داخل قناة الفيديو من بطاقة «الاتصال والصوت الداخلي»؛ قناتان من الاشتراك نفسه قد تُحسبان اتصالين.")
             Text("٤ — اضغط «تشغيل المباراة» ثم «مزامنة تلقائية» للصوت الخارجي؛ وإن سبق التعليق الصورة أو تأخر، اضبط يدوياً حتى يتطابقا. الصوت الداخلي لا يحتاج مزامنة.")
             Text("٥ — احفظ اختيارك «قناة مدمجة» باسم اختياري مع تأخير بدء كل مصدر، لاستعادتها بضغطة قبل كل مباراة.")
             Text("٦ — أو من «مباريات اليوم»: حمّل دليل اشتراكك، افتح المباراة، واختر قناة الصورة وقناة الصوت من القنوات الناقلة بأرقامها، وبدّل الصوت أثناء المشاهدة بزر «تبديل الصوت» دون قطع الصورة.")
@@ -334,7 +377,7 @@ extension ContentView {
         switch (version, build) {
         case let (version?, build?): return "\(version) (\(build))"
         case let (version?, nil): return version
-        default: return "3.1.1"
+        default: return "3.1.2"
         }
     }
 }

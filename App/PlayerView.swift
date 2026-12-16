@@ -13,7 +13,34 @@ extension ContentView {
                                      isActive: !showFullScreenPlayer) { layer in
                         pictureInPicture.configure(layer: layer)
                     }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .clipShape(RoundedRectangle(cornerRadius: 14))
+                    if !engine.videoHasPicture, engine.videoIsAudioOnly || engine.videoState == .loading || engine.isPlaying {
+                        VStack(spacing: 8) {
+                            if engine.videoIsAudioOnly {
+                                Image(systemName: "speaker.wave.2.fill")
+                                    .font(.largeTitle)
+                                    .foregroundStyle(.orange)
+                                Text("هذه القناة صوتية فقط بلا صورة في صيغها المتاحة")
+                                    .font(.subheadline.bold())
+                                    .foregroundStyle(.white)
+                                    .multilineTextAlignment(.center)
+                                Text("يُسمع صوتها، لكن لا مسار صورة فيها لمشغّل iOS. جرّب قناة أخرى.")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .multilineTextAlignment(.center)
+                            } else {
+                                ProgressView()
+                                Text(engine.videoState == .loading
+                                     ? "جارٍ تحميل الصورة…"
+                                     : "بانتظار ظهور الصورة…")
+                                    .font(.subheadline)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                        .padding(16)
+                        .allowsHitTesting(false)
+                    }
                     VStack {
                         Spacer()
                         HStack(spacing: 8) {
@@ -58,8 +85,10 @@ extension ContentView {
             .frame(height: 220)
 
             HStack(spacing: 8) {
-                stateChip(title: "الفيديو", state: engine.videoState, name: engine.videoName)
-                stateChip(title: "التعليق", state: engine.audioState, name: engine.audioName)
+                stateChip(title: "الصورة من \(engine.selectionSourceName(kind: .video))",
+                          state: engine.videoState, name: engine.videoName)
+                stateChip(title: "الصوت من \(engine.selectionSourceName(kind: .audio))",
+                          state: engine.audioState, name: engine.audioName)
             }
         }
         .cardStyle()
@@ -535,6 +564,96 @@ extension ContentView {
                             .foregroundStyle(.secondary)
                     }
 
+                    Divider().overlay(Color.white.opacity(0.12))
+                    Text("صوت من اشتراك ثانٍ")
+                        .font(.subheadline.bold())
+                        .foregroundStyle(.white)
+                    Text("اختر مصدر الصوت (افتراضياً مصدر الصوت الافتراضي) وابحث في قنواته؛ الصورة تبقى من اشتراكها، اتصال واحد في كل اشتراك.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    if engine.sources.isEmpty {
+                        Text("لا مصادر محفوظة بعد؛ أضف اشتراكاً ثانياً من الإعدادات وعيّنه مصدر الصوت الافتراضي.")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    } else {
+                        Picker("مصدر الصوت", selection: Binding(
+                            get: { switchSourceId ?? engine.defaultAudioSource?.id },
+                            set: { newValue in
+                                switchSourceId = newValue
+                                if let newValue,
+                                   let source = engine.sources.first(where: { $0.id == newValue }),
+                                   engine.channelsBySource[newValue] == nil {
+                                    engine.loadChannels(for: source)
+                                }
+                                refreshSwitchChannels()
+                            }
+                        )) {
+                            ForEach(engine.sources) { source in
+                                Text(engine.sourceRoleText(source).map { "\(source.name) — \($0)" }
+                                     ?? source.name)
+                                    .tag(Optional(source.id))
+                            }
+                        }
+                        .pickerStyle(.menu)
+                        TextField("ابحث في قنوات مصدر الصوت", text: $switchSearch)
+                            .textFieldStyle(.roundedBorder)
+                            .autocorrectionDisabled()
+                            .onChange(of: switchSearch) { _, _ in refreshSwitchChannels() }
+                        if let sourceId = switchSourceId ?? engine.defaultAudioSource?.id,
+                           engine.channelsBySource[sourceId] == nil {
+                            Button {
+                                if let source = engine.sources.first(where: { $0.id == sourceId }) {
+                                    engine.loadChannels(for: source)
+                                }
+                            } label: {
+                                if engine.loadingSourceId == sourceId {
+                                    HStack { ProgressView(); Text("جارٍ تحميل القنوات…") }
+                                        .frame(maxWidth: .infinity)
+                                } else {
+                                    Label("تحميل قنوات مصدر الصوت", systemImage: "arrow.down.circle")
+                                        .frame(maxWidth: .infinity)
+                                }
+                            }
+                            .buttonStyle(.bordered)
+                            .disabled(engine.loadingSourceId != nil)
+                        } else if cachedSwitchChannels.isEmpty {
+                            Text(switchSearch.trimmingCharacters(in: .whitespaces).isEmpty
+                                 ? "اكتب اسم قناة التعليق للبحث في مصدر الصوت، أو تصفح قنواته الرياضية بالأسفل عند توفرها."
+                                 : "لا قنوات مطابقة لبحثك في مصدر الصوت.")
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                        }
+                        ForEach(cachedSwitchChannels) { channel in
+                            HStack(spacing: 8) {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(channel.name)
+                                        .font(.subheadline)
+                                        .foregroundStyle(.white)
+                                        .lineLimit(1)
+                                    Text([channel.numberLabel, channel.group,
+                                          engine.sourceName(forSourceId: channel.sourceId)]
+                                        .compactMap { $0 }.joined(separator: " · "))
+                                        .font(.caption2)
+                                        .foregroundStyle(.secondary)
+                                        .lineLimit(1)
+                                }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                if engine.isSelected(channel, kind: .audio) {
+                                    Image(systemName: "checkmark.circle.fill")
+                                        .foregroundStyle(.green)
+                                }
+                                Button("استمع") {
+                                    engine.switchAudio(to: channel)
+                                    showAudioSwitch = false
+                                }
+                                .buttonStyle(.borderedProminent)
+                            }
+                            .padding(8)
+                            .background(Color.white.opacity(0.05),
+                                        in: RoundedRectangle(cornerRadius: 10))
+                        }
+                    }
+
                     if !engine.internalAudioTracks.isEmpty {
                         Divider().overlay(Color.white.opacity(0.12))
                         Text("مسارات الصوت داخل قناة الفيديو (اتصال واحد)")
@@ -596,6 +715,17 @@ extension ContentView {
             }
             .background(Color.black.ignoresSafeArea())
             .navigationTitle("تبديل الصوت")
+            .onAppear {
+                if switchSourceId == nil {
+                    switchSourceId = engine.defaultAudioSource?.id
+                }
+                if let source = engine.defaultAudioSource,
+                   engine.channelsBySource[source.id] == nil {
+                    engine.loadChannels(for: source)
+                }
+                refreshSwitchChannels()
+            }
+            .onChange(of: engine.channelsRevision) { _, _ in refreshSwitchChannels() }
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("إغلاق") { showAudioSwitch = false }
@@ -606,4 +736,29 @@ extension ContentView {
         .preferredColorScheme(.dark)
     }
 
+
+    /// نتائج بحث صوت الاشتراك الثاني: حساب واحد عند تغيّر المصدر أو
+    /// البحث أو البيانات، بحد 50 نتيجة، لا داخل مسار الرسم.
+    func refreshSwitchChannels() {
+        guard let sourceId = switchSourceId ?? engine.defaultAudioSource?.id,
+              let channels = engine.channelsBySource[sourceId] else {
+            cachedSwitchChannels = []
+            return
+        }
+        let query = switchSearch.trimmingCharacters(in: .whitespaces)
+        var result: [SourceChannel] = []
+        result.reserveCapacity(50)
+        for channel in channels {
+            if query.isEmpty {
+                // بلا بحث: القنوات الرياضية من مصدر الصوت أولاً.
+                guard isSportsChannel(name: channel.name, group: channel.group) else { continue }
+            } else if !channel.name.localizedCaseInsensitiveContains(query),
+                      !(channel.group?.localizedCaseInsensitiveContains(query) ?? false) {
+                continue
+            }
+            result.append(channel)
+            if result.count >= 50 { break }
+        }
+        cachedSwitchChannels = result
+    }
 }

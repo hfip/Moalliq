@@ -108,6 +108,17 @@ final class MatchEngine: ObservableObject {
     @Published private(set) var selectedVideoRef: ChannelRef?
     @Published private(set) var selectedAudioRef: ChannelRef?
 
+    /// هل بث الفيديو يحمل صورة فعلاً؟ يُكشف من مسارات العنصر وحجم
+    /// العرض، حتى لا تبدو منطقة الفيديو سوداء صامتة إن كان البث صوتياً فقط.
+    @Published private(set) var videoHasPicture = false
+    @Published private(set) var videoIsAudioOnly = false
+
+    /// اشتراكان صريحان: مصدر افتراضي للصورة وآخر للصوت، محفوظان.
+    /// صورة من اشتراك وصوت من اشتراك ثانٍ = اتصال واحد في كل اشتراك،
+    /// وهو حل حد البث الواحد دون تحذير أو حظر.
+    @Published private(set) var defaultVideoSourceId: UUID?
+    @Published private(set) var defaultAudioSourceId: UUID?
+
     // مسارات الصوت الداخلية في قناة الفيديو ووضع الاتصال الواحد
     @Published private(set) var internalAudioTracks: [InternalAudioTrack] = []
     @Published private(set) var selectedInternalAudioTrackId: Int?
@@ -180,6 +191,8 @@ final class MatchEngine: ObservableObject {
     private var videoFailureToken: NSObjectProtocol?
     private var audioFailureToken: NSObjectProtocol?
     private weak var inspectedVideoItem: AVPlayerItem?
+    private weak var pictureCheckedItem: AVPlayerItem?
+    private var presentationSizeObservation: NSKeyValueObservation?
     private var volumePersistTask: Task<Void, Never>?
     private var notificationTokens: [NSObjectProtocol] = []
 
@@ -197,6 +210,8 @@ final class MatchEngine: ObservableObject {
         static let commentaryVolume = "moalliq.commentaryVolume"
         static let showAllProgrammes = "moalliq.showAllProgrammes"
         static let originalMuted = "moalliq.originalMuted"
+        static let defaultVideoSource = "moalliq.defaultVideoSourceId"
+        static let defaultAudioSource = "moalliq.defaultAudioSourceId"
     }
 
     // مفاتيح الحفظ التي تحتاجها امتدادات المحرك
@@ -252,6 +267,10 @@ final class MatchEngine: ObservableObject {
             ? originalVolume == 0
             : defaults.bool(forKey: Keys.originalMuted)
         if originalVolume > 0 { lastOriginalVolume = originalVolume }
+        defaultVideoSourceId = defaults.string(forKey: Keys.defaultVideoSource)
+            .flatMap(UUID.init(uuidString:))
+        defaultAudioSourceId = defaults.string(forKey: Keys.defaultAudioSource)
+            .flatMap(UUID.init(uuidString:))
         applyVolumes()
         observeAudioSessionAndLifecycle()
         if autoRecheckEnabled {
@@ -287,6 +306,58 @@ final class MatchEngine: ObservableObject {
         guard let sourceId else { return nil }
         return sources.first(where: { $0.id == sourceId })?.maxConnections
     }
+    /// مصدر الصورة الافتراضي: المعيّن إن وُجد، وإلا أول مصدر.
+    var defaultVideoSource: IPTVSource? {
+        sources.first(where: { $0.id == defaultVideoSourceId }) ?? sources.first
+    }
+    /// مصدر الصوت الافتراضي: المعيّن إن وُجد، وإلا مصدر مختلف عن
+    /// مصدر الصورة إن توفر، وإلا الأول.
+    var defaultAudioSource: IPTVSource? {
+        if let assigned = sources.first(where: { $0.id == defaultAudioSourceId }) {
+            return assigned
+        }
+        return sources.first(where: { $0.id != defaultVideoSource?.id }) ?? sources.first
+    }
+    func setDefaultSource(_ sourceId: UUID?, kind: StreamKind) {
+        switch kind {
+        case .video:
+            defaultVideoSourceId = sourceId
+            defaults.set(sourceId?.uuidString, forKey: Keys.defaultVideoSource)
+        case .audio:
+            defaultAudioSourceId = sourceId
+            defaults.set(sourceId?.uuidString, forKey: Keys.defaultAudioSource)
+        }
+    }
+    /// دور المصدر كما يظهر للمستخدم في الإعدادات والقوائم.
+    func sourceRoleText(_ source: IPTVSource) -> String? {
+        let isVideo = defaultVideoSource?.id == source.id
+        let isAudio = defaultAudioSource?.id == source.id
+        switch (isVideo, isAudio) {
+        case (true, true): return "مصدر الصورة والصوت الافتراضي"
+        case (true, false): return "مصدر الصورة الافتراضي"
+        case (false, true): return "مصدر الصوت الافتراضي"
+        case (false, false): return nil
+        }
+    }
+    func sourceName(forSourceId sourceId: UUID?) -> String? {
+        guard let sourceId else { return nil }
+        return sources.first(where: { $0.id == sourceId })?.name
+    }
+    /// اسم مصدر الاختيار الحالي لطرف، لعرض «الصورة من كذا، الصوت من كذا».
+    func selectionSourceName(kind: StreamKind) -> String {
+        if kind == .audio, useInternalAudio {
+            return "مسار داخلي في قناة الفيديو"
+        }
+        let ref = kind == .video ? selectedVideoRef : selectedAudioRef
+        if let name = sourceName(forSourceId: ref?.sourceId) { return name }
+        let has = kind == .video ? hasVideo : hasAudio
+        return has ? "رابط مباشر" : "لم يُختر بعد"
+    }
+    var selectionsFromDifferentSources: Bool {
+        guard let video = selectedVideoRef?.sourceId,
+              let audio = selectedAudioRef?.sourceId else { return false }
+        return video != audio
+    }
     func setMatches(_ value: [MatchEvent]) {
         matches = value
         matchesRevision += 1
@@ -320,6 +391,7 @@ final class MatchEngine: ObservableObject {
     deinit {
         videoStatusObservation?.invalidate()
         audioStatusObservation?.invalidate()
+        presentationSizeObservation?.invalidate()
         if let videoFailureToken {
             NotificationCenter.default.removeObserver(videoFailureToken)
         }
@@ -460,6 +532,9 @@ final class MatchEngine: ObservableObject {
            hasVideo, hasAudio {
             return "اتصالان من المصدر نفسه"
         }
+        if hasVideo, hasAudio, selectionsFromDifferentSources {
+            return "اشتراكان: اتصال واحد في كل اشتراك"
+        }
         if hasVideo, hasAudio {
             return "مصدران مختلفان"
         }
@@ -480,6 +555,9 @@ final class MatchEngine: ObservableObject {
            let video = selectedVideoRef, let audio = selectedAudioRef,
            video.sourceId != nil, video.sourceId == audio.sourceId {
             return "قناتان مختلفتان من الخادم نفسه تعني بثّين عند المزوّد؛ تأكد أن اشتراكك يسمح باتصالين."
+        }
+        if hasVideo, hasAudio, selectionsFromDifferentSources {
+            return "الصورة من «\(selectionSourceName(kind: .video))» والصوت من «\(selectionSourceName(kind: .audio))»: اتصال واحد في كل اشتراك، فلا تحذير ولا حظر، وهذا حل حد البث الواحد."
         }
         if hasVideo, hasAudio {
             return "الصوت من مصدر مختلف، فلا يستهلك اتصالاً من اشتراك الصورة. هذا هو الخيار الأسلم عند حد اتصال واحد."
@@ -607,6 +685,8 @@ final class MatchEngine: ObservableObject {
             selectedInternalAudioTrackId = nil
             internalAudioGroup = nil
             internalAudioOptions = []
+            videoHasPicture = false
+            videoIsAudioOnly = false
             if rememberLink { remember(link: trimmed, kind: .video) }
         case .audio:
             audioURL = candidates.first ?? url
@@ -678,12 +758,18 @@ final class MatchEngine: ObservableObject {
     /// User-Agent. لا تُحفظ أي بيانات اعتماد خارج الرابط نفسه وقت التشغيل.
     private func makeItem(url: URL) -> AVPlayerItem {
         let asset = AVURLAsset(url: url, options: [
-            "AVURLAssetHTTPHeaderFieldsKey": ["User-Agent": "Moalliq/3.1.1"],
+            "AVURLAssetHTTPHeaderFieldsKey": ["User-Agent": "Moalliq/3.1.2"],
             AVURLAssetPreferPreciseDurationAndTimingKey: false
         ])
         // لا نفرض مدة تخزين أمامي: فرض 5 ثوانٍ على بث حي قد يؤخر
         // البدء ويزيد التقطيع؛ الافتراضي التلقائي أنسب للبث المباشر.
-        return AVPlayerItem(asset: asset)
+        let item = AVPlayerItem(asset: asset)
+        // لا سقف لمعدل البت أو الدقة حتى لا يختار المشغّل متغيراً
+        // صوتياً فقط من قائمة HLS رئيسية.
+        item.preferredPeakBitRate = 0
+        item.preferredMaximumResolution = .zero
+        item.canUseNetworkResourcesForLiveStreamingWhilePaused = true
+        return item
     }
 
     /// بدء محاولة الصيغة الحالية بعد إغلاق أي محاولة سابقة تماماً، حتى
@@ -807,6 +893,13 @@ final class MatchEngine: ObservableObject {
                 self.videoFailureToken = nil
             }
             inspectedVideoItem = nil
+            pictureCheckedItem = nil
+            presentationSizeObservation?.invalidate()
+            presentationSizeObservation = nil
+            if !keepState {
+                videoHasPicture = false
+                videoIsAudioOnly = false
+            }
             if videoURL != nil, !keepState { videoState = .idle }
         case .audio:
             audioStatusObservation?.invalidate()
@@ -943,6 +1036,56 @@ final class MatchEngine: ObservableObject {
         }
     }
 
+    /// كشف صورة بث الفيديو من حجم العرض ومسارات الفيديو. إن كان البث
+    /// صوتياً فقط فعلاً (لا مسار فيديو ولا حجم عرض بعد مهلة قصيرة)
+    /// نجرّب صيغة الرابط البديلة التالية، أو نعرض رسالة صريحة بدل
+    /// منطقة سوداء صامتة. اختيار مسار صوت داخلي لا يلغي الفيديو:
+    /// الاختيار في مجموعة audible فقط.
+    private func inspectVideoPicture(for item: AVPlayerItem) {
+        presentationSizeObservation?.invalidate()
+        presentationSizeObservation = item.observe(
+            \.presentationSize, options: [.initial, .new]
+        ) { [weak self] observedItem, _ in
+            let size = observedItem.presentationSize
+            Task { @MainActor [weak self] in
+                guard let self, self.videoPlayer.currentItem === observedItem else { return }
+                if size.width > 0, size.height > 0 {
+                    self.videoHasPicture = true
+                    self.videoIsAudioOnly = false
+                }
+            }
+        }
+        Task { [weak self] in
+            // مهلة قصيرة: بعض بثوث HLS تعلن مساراتها بعد الجاهزية بلحظات.
+            try? await Task.sleep(nanoseconds: 2_000_000_000)
+            guard let self, self.videoPlayer.currentItem === item,
+                  item.status == .readyToPlay else { return }
+            if item.presentationSize.width > 0, item.presentationSize.height > 0 {
+                self.videoHasPicture = true
+                self.videoIsAudioOnly = false
+                return
+            }
+            let videoTracks = (try? await item.asset.loadTracks(withMediaType: .video)) ?? []
+            guard self.videoPlayer.currentItem === item else { return }
+            if !videoTracks.isEmpty {
+                // مسار فيديو موجود وحجم العرض لم يُعلن بعد؛ الصورة قادمة.
+                self.videoHasPicture = true
+                self.videoIsAudioOnly = false
+                return
+            }
+            self.videoHasPicture = false
+            self.videoIsAudioOnly = true
+            if let context = self.videoContext,
+               context.index + 1 < context.candidates.count {
+                self.statusMessage = "صيغة قناة الفيديو الحالية صوتية فقط بلا صورة؛ أجرّب صيغة بديلة…"
+                self.handleAttemptFailure(kind: .video, item: item,
+                                          error: nil, timedOut: false)
+            } else {
+                self.statusMessage = "هذه القناة تبث صوتاً فقط بلا مسار صورة في صيغها المتاحة لمشغّل iOS. جرّب قناة أخرى أو مصدر الصورة الافتراضي."
+            }
+        }
+    }
+
     private func observe(item: AVPlayerItem, kind: StreamKind) {
         let observation = item.observe(\.status, options: [.new]) { [weak self] observedItem, _ in
             let status = observedItem.status
@@ -960,6 +1103,10 @@ final class MatchEngine: ObservableObject {
                     if kind == .video, self.inspectedVideoItem !== observedItem {
                         self.inspectedVideoItem = observedItem
                         self.inspectInternalAudioTracks(for: observedItem)
+                    }
+                    if kind == .video, self.pictureCheckedItem !== observedItem {
+                        self.pictureCheckedItem = observedItem
+                        self.inspectVideoPicture(for: observedItem)
                     }
                     if self.isPlaying, self.waitingKind != kind {
                         self.player(for: kind).play()
@@ -1136,8 +1283,14 @@ final class MatchEngine: ObservableObject {
         }
         let end = CMTimeAdd(range.start, range.duration)
         guard end.isNumeric, end.seconds.isFinite, end.seconds > 0 else { return }
+        // القفز لنهاية النطاق تماماً قد يعلّق الفيديو عند الحافة بلا
+        // إطار (صوت يعمل وصورة سوداء)؛ نستهدف قبل الحافة بثانية.
+        let backoff = min(1.0, max(range.duration.seconds / 2, 0))
+        let target = CMTimeSubtract(end, CMTime(seconds: backoff, preferredTimescale: 600))
         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-            player.seek(to: end, toleranceBefore: .zero, toleranceAfter: .zero) { _ in
+            player.seek(to: target,
+                        toleranceBefore: CMTime(seconds: 1, preferredTimescale: 600),
+                        toleranceAfter: CMTime(seconds: 1, preferredTimescale: 600)) { _ in
                 continuation.resume()
             }
         }
