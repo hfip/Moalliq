@@ -624,7 +624,8 @@ final class MatchEngine: ObservableObject {
     @discardableResult
     func load(kind: StreamKind, urlString: String, name: String? = nil,
               rememberLink: Bool = true, ref: ChannelRef? = nil,
-              connectionConfirmed: Bool = false) -> Bool {
+              connectionConfirmed: Bool = false,
+              afterLoad: (() -> Void)? = nil) -> Bool {
         let trimmed = urlString.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let url = URL(string: trimmed),
               let scheme = url.scheme?.lowercased(),
@@ -658,7 +659,8 @@ final class MatchEngine: ObservableObject {
                     _ = guardSingleConnection { [weak self] in
                         _ = self?.load(kind: kind, urlString: trimmed, name: name,
                                        rememberLink: rememberLink, ref: ref,
-                                       connectionConfirmed: true)
+                                       connectionConfirmed: true,
+                                       afterLoad: afterLoad)
                     }
                     return false
                 }
@@ -696,6 +698,7 @@ final class MatchEngine: ObservableObject {
         }
         startAttempt(kind: kind)
         applyVolumes()
+        afterLoad?()
         return true
     }
 
@@ -758,7 +761,7 @@ final class MatchEngine: ObservableObject {
     /// User-Agent. لا تُحفظ أي بيانات اعتماد خارج الرابط نفسه وقت التشغيل.
     private func makeItem(url: URL) -> AVPlayerItem {
         let asset = AVURLAsset(url: url, options: [
-            "AVURLAssetHTTPHeaderFieldsKey": ["User-Agent": "Moalliq/3.1.2"],
+            "AVURLAssetHTTPHeaderFieldsKey": ["User-Agent": "Moalliq/3.1.3"],
             AVURLAssetPreferPreciseDurationAndTimingKey: false
         ])
         // لا نفرض مدة تخزين أمامي: فرض 5 ثوانٍ على بث حي قد يؤخر

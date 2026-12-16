@@ -360,7 +360,7 @@ extension MatchEngine {
                           tooLargeMessage: String) async throws -> Data {
         var request = URLRequest(url: url)
         request.timeoutInterval = timeout
-        request.setValue("Moalliq/3.1.2", forHTTPHeaderField: "User-Agent")
+        request.setValue("Moalliq/3.1.3", forHTTPHeaderField: "User-Agent")
         let (data, response) = try await URLSession.shared.data(for: request)
         if let http = response as? HTTPURLResponse {
             if http.statusCode == 401 || http.statusCode == 403 {
@@ -398,7 +398,8 @@ extension MatchEngine {
         return ref?.sourceId == channel.sourceId && ref?.channelKey == channel.key
     }
 
-    func selectChannel(_ channel: SourceChannel, as kind: StreamKind) {
+    func selectChannel(_ channel: SourceChannel, as kind: StreamKind,
+                       afterLoad: (() -> Void)? = nil) {
         guard let source = sources.first(where: { $0.id == channel.sourceId }) else { return }
         guard let url = streamURL(source: source, channel: channel) else {
             sourceMessage = "تعذّر بناء رابط قناة «\(channel.name)». تأكد من بيانات مصدرها."
@@ -408,7 +409,7 @@ extension MatchEngine {
                              channelName: channel.name, directURL: nil)
         // لا يُحفظ الرابط في آخر الروابط لأنه قد يحتوي كلمة المرور.
         if load(kind: kind, urlString: url, name: channel.name,
-                rememberLink: false, ref: ref) {
+                rememberLink: false, ref: ref, afterLoad: afterLoad) {
             rememberRecentChannel(channel)
             sourceMessage = kind == .video
                 ? "قناة الصورة: \(channel.name) (من \(source.name))"

@@ -10,7 +10,7 @@ enum AppTab: Hashable {
     case settings
 }
 
-/// جذر واجهة «معلّق» 3.1.2: تطبيق IPTV مباريات بدوك سفلي من خمسة
+/// جذر واجهة «معلّق» 3.1.3: تطبيق IPTV مباريات بدوك سفلي من خمسة
 /// تبويبات، كل صفحة لغرضها، بدل الصفحة الواحدة المكدّسة سابقاً.
 /// كل الروابط والمصادر يدخلها المستخدم بنفسه؛ لا قنوات مدمجة.
 struct ContentView: View {
@@ -51,10 +51,14 @@ struct ContentView: View {
     @State var matchAddSearch = ""
     @State var matchPasteLink = ""
     @State var switchPasteLink = ""
-    // تبديل الصوت من اشتراك الصوت الثاني: مصدر وبحث ونتائج مخزنة
+    // تبديل الصوت بخطوتين: اشتراكاتي أولاً، ثم قنوات الاشتراك المختار
+    // للصوت فقط. النتائج مخزنة خارج مسار الرسم حفاظاً على الأداء.
     @State var switchSourceId: UUID?
     @State var switchSearch = ""
+    @State var switchSportsOnly = true
     @State var cachedSwitchChannels: [SourceChannel] = []
+    @State var cachedSwitchHasMore = false
+    @State var switchSearchTask: Task<Void, Never>?
 
     // محرر القناة المدمجة
     @State var showMergedEditor = false

@@ -414,13 +414,13 @@ extension MatchEngine {
     /// مع إغلاق البث الصوتي السابق وإعادة تطبيق المزامنة وتحذير الاتصال الواحد.
     func switchAudio(to channel: SourceChannel) {
         let wasPlaying = isPlaying
-        selectChannel(channel, as: .audio)
-        if wasPlaying {
-            // selectChannel أغلق البث السابق وحمّل الجديد؛ إن أجّله تحذير
-            // الاتصال الواحد فلن يكون الصوت محمّلاً بعد، ولا إعادة مزامنة الآن.
-            if hasAudio {
-                reapplyOffsetAfterAudioSwitch()
-            }
+        // الصورة لا تُمس؛ selectChannel للصوت فقط يغلق البث الصوتي
+        // السابق عند بدء الجديد. إعادة المزامنة مرتبطة باكتمال
+        // التحميل فتعمل أيضاً إن أجّله تحذير الاتصال الواحد ثم أكّده
+        // المستخدم، ولا تحذير أصلاً إن كان الصوت من اشتراك ثانٍ.
+        selectChannel(channel, as: .audio) { [weak self] in
+            guard wasPlaying else { return }
+            self?.reapplyOffsetAfterAudioSwitch()
         }
     }
 
@@ -428,10 +428,9 @@ extension MatchEngine {
     @discardableResult
     func switchAudio(toDirectLink link: String) -> Bool {
         let wasPlaying = isPlaying
-        let loaded = load(kind: .audio, urlString: link)
-        if loaded, wasPlaying {
-            reapplyOffsetAfterAudioSwitch()
+        return load(kind: .audio, urlString: link) { [weak self] in
+            guard wasPlaying else { return }
+            self?.reapplyOffsetAfterAudioSwitch()
         }
-        return loaded
     }
 }
