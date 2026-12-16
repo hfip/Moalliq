@@ -43,10 +43,10 @@ final class MatchEngine: ObservableObject {
 
     // مستويات الصوت (0...1)
     @Published var originalVolume: Double = 0 {
-        didSet { videoPlayer.volume = Float(min(max(originalVolume, 0), 1)) }
+        didSet { applyVolumes() }
     }
     @Published var commentaryVolume: Double = 1 {
-        didSet { audioPlayer.volume = Float(min(max(commentaryVolume, 0), 1)) }
+        didSet { applyVolumes() }
     }
 
     /// الإزاحة المطلوبة بالثواني: موجبة = الصوت متأخر عن الصورة،
@@ -84,6 +84,16 @@ final class MatchEngine: ObservableObject {
     @Published private(set) var selectedVideoRef: ChannelRef?
     @Published private(set) var selectedAudioRef: ChannelRef?
 
+    // مسارات الصوت الداخلية في قناة الفيديو ووضع الاتصال الواحد
+    @Published private(set) var internalAudioTracks: [InternalAudioTrack] = []
+    @Published private(set) var selectedInternalAudioTrackId: Int?
+    @Published private(set) var useInternalAudio = false
+    @Published var singleConnectionMode = true {
+        didSet { defaults.set(singleConnectionMode, forKey: Keys.singleConnection) }
+    }
+    @Published var connectionWarning: ConnectionWarning?
+    @Published var connectionMessage: String?
+
     // القوائم والقنوات
     @Published private(set) var channels: [Channel] = []
     @Published private(set) var playlistKind: StreamKind = .video
@@ -97,6 +107,13 @@ final class MatchEngine: ObservableObject {
 
     private var videoURL: URL?
     private var audioURL: URL?
+    private var internalAudioGroup: AVMediaSelectionGroup?
+    private var internalAudioOptions: [AVMediaSelectionOption] = []
+    private var preferredInternalAudioLanguage: String?
+    private var pendingConnectionAction: (() -> Void)?
+    private var pendingCancelAction: (() -> Void)?
+    private var pendingPairKey: String?
+    private var confirmedPairKey: String?
     var autoRecheckTask: Task<Void, Never>?
 
     /// الإزاحة المحققة فعلياً الآن أثناء التشغيل.
@@ -119,6 +136,7 @@ final class MatchEngine: ObservableObject {
         static let favorites = "moalliq.favoriteChannels"
         static let recentChannels = "moalliq.recentChannels"
         static let autoRecheck = "moalliq.autoRecheck"
+        static let singleConnection = "moalliq.singleConnectionMode"
     }
 
     // مفاتيح الحفظ التي تحتاجها امتدادات المحرك
@@ -158,6 +176,9 @@ final class MatchEngine: ObservableObject {
            let decoded = try? JSONDecoder().decode([SavedChannel].self, from: data) {
             recentChannels = decoded
         }
+        singleConnectionMode = defaults.object(forKey: Keys.singleConnection) == nil
+            ? true
+            : defaults.bool(forKey: Keys.singleConnection)
         autoRecheckEnabled = defaults.bool(forKey: Keys.autoRecheck)
         if autoRecheckEnabled {
             startAutoRecheck()
@@ -174,6 +195,17 @@ final class MatchEngine: ObservableObject {
     func setRecentChannels(_ value: [SavedChannel]) { recentChannels = value }
     func setSelectedRef(_ ref: ChannelRef?, kind: StreamKind) {
         if kind == .video { selectedVideoRef = ref } else { selectedAudioRef = ref }
+    }
+    func setSourceMaxConnections(_ value: Int?, for sourceId: UUID) {
+        guard let index = sources.firstIndex(where: { $0.id == sourceId }) else { return }
+        sources[index].maxConnections = value
+        if let data = try? JSONEncoder().encode(sources) {
+            defaults.set(data, forKey: Keys.sources)
+        }
+    }
+    func maxConnections(for sourceId: UUID?) -> Int? {
+        guard let sourceId else { return nil }
+        return sources.first(where: { $0.id == sourceId })?.maxConnections
     }
     func setOffsetSource(_ value: OffsetSource) { offsetSource = value }
     func setIsAutoSyncing(_ value: Bool) { isAutoSyncing = value }
@@ -194,15 +226,129 @@ final class MatchEngine: ObservableObject {
     }
 
     var hasVideo: Bool { videoURL != nil }
-    var hasAudio: Bool { audioURL != nil }
+    /// صوت خارجي فعّال؛ في وضع الصوت الداخلي لا يوجد مشغّل صوت ثانٍ.
+    var hasAudio: Bool { audioURL != nil && !useInternalAudio }
     var hasAnyStream: Bool { hasVideo || hasAudio }
+
+    func applyVolumes() {
+        videoPlayer.volume = Float(min(max(useInternalAudio ? commentaryVolume : originalVolume, 0), 1))
+        audioPlayer.volume = Float(min(max(commentaryVolume, 0), 1))
+    }
+
+    // MARK: - حالة الاتصالات ووضع الاتصال الواحد
+
+    private var selectionPairKey: String? {
+        guard let video = selectedVideoRef, let audio = selectedAudioRef,
+              let sourceId = video.sourceId, sourceId == audio.sourceId else { return nil }
+        return "\(sourceId.uuidString)|\(video.channelKey ?? "")|\(audio.channelKey ?? "")"
+    }
+
+    /// المصدر الذي سيُستهلك منه اتصالان رغم أن حدّه اتصال واحد، إن وُجد.
+    var singleConnectionRiskSource: IPTVSource? {
+        guard singleConnectionMode, !useInternalAudio,
+              let video = selectedVideoRef, let audio = selectedAudioRef,
+              let sourceId = video.sourceId, sourceId == audio.sourceId,
+              maxConnections(for: sourceId) == 1,
+              selectionPairKey != confirmedPairKey else { return nil }
+        return sources.first(where: { $0.id == sourceId })
+    }
+
+    var connectionStatusText: String {
+        if useInternalAudio, hasVideo {
+            return "اتصال واحد: الصوت من داخل القناة"
+        }
+        if let video = selectedVideoRef, let audio = selectedAudioRef,
+           let sourceId = video.sourceId, sourceId == audio.sourceId,
+           hasVideo, hasAudio {
+            return "اتصالان من المصدر نفسه"
+        }
+        if hasVideo, hasAudio {
+            return "مصدران مختلفان"
+        }
+        if hasVideo || hasAudio {
+            return "اتصال واحد"
+        }
+        return "لا بث محمّل بعد"
+    }
+
+    var connectionStatusDetail: String {
+        if useInternalAudio, hasVideo {
+            return "الصوت العربي من مسار داخلي في بث الفيديو نفسه، فلا يُفتح بث ثانٍ ولا تحتاج مزامنة."
+        }
+        if let risk = singleConnectionRiskSource {
+            return "تحذير: حد اشتراك «\(risk.name)» اتصال واحد، وقناتا الصورة والصوت منه معاً قد تُحسبان اتصالين."
+        }
+        if hasVideo, hasAudio,
+           let video = selectedVideoRef, let audio = selectedAudioRef,
+           video.sourceId != nil, video.sourceId == audio.sourceId {
+            return "قناتان مختلفتان من الخادم نفسه تعني بثّين عند المزوّد؛ تأكد أن اشتراكك يسمح باتصالين."
+        }
+        if hasVideo, hasAudio {
+            return "الصوت من مصدر مختلف، فلا يستهلك اتصالاً من اشتراك الصورة. هذا هو الخيار الأسلم عند حد اتصال واحد."
+        }
+        return "قناتان مختلفتان من الخادم نفسه = بثّان = اتصالان عند المزوّد، ولا توجد حيلة محلية تلغي ذلك. الحلول: مسار صوت داخلي، أو صوت من مصدر آخر."
+    }
+
+    /// يعرض تحذير الاتصال الواحد ويؤجل الإجراء حتى تأكيد صريح. يعيد true إن أمكن المتابعة فوراً.
+    @discardableResult
+    func guardSingleConnection(pending: @escaping () -> Void) -> Bool {
+        guard let risk = singleConnectionRiskSource else { return true }
+        pendingConnectionAction = pending
+        pendingPairKey = selectionPairKey
+        connectionWarning = ConnectionWarning(
+            sourceName: risk.name,
+            message: "حد اشتراك «\(risk.name)» اتصال واحد، واخترت قناة الصورة وقناة الصوت منه معاً. تشغيلهما قد يُحسب اتصالين، فيقطع المزوّد أحدهما أو يعرّض الحساب للإيقاف. الأسلم: مسار صوت عربي داخل قناة الفيديو إن وُجد، أو صوت من مصدر آخر لا يستهلك اتصالاً من هذا الاشتراك."
+        )
+        return false
+    }
+
+    func confirmConnectionWarning() {
+        confirmedPairKey = pendingPairKey
+        let action = pendingConnectionAction
+        pendingCancelAction = nil
+        pendingConnectionAction = nil
+        pendingPairKey = nil
+        connectionWarning = nil
+        action?()
+    }
+
+    func cancelConnectionWarning() {
+        let cancel = pendingCancelAction
+        pendingCancelAction = nil
+        pendingConnectionAction = nil
+        pendingPairKey = nil
+        connectionWarning = nil
+        cancel?()
+    }
+
+    func chooseOtherAudioSourceFromWarning() {
+        cancelConnectionWarning()
+        connectionMessage = "اختر قناة الصوت من مصدر آخر (قائمة صوتية أو اشتراك ثانٍ أو رابط مباشر)؛ عندها لا يستهلك الصوت اتصالاً من اشتراك الصورة."
+    }
+
+    func tryInternalAudioFromWarning() {
+        cancelConnectionWarning()
+        guard hasVideo else {
+            connectionMessage = "حمّل قناة الفيديو أولاً، ثم افتح بطاقة «الاتصال والصوت الداخلي» لتجربة مسارات صوتها."
+            return
+        }
+        if internalAudioTracks.isEmpty {
+            connectionMessage = "لا مسارات صوت داخلية ظاهرة في قناة الفيديو الحالية. اختر الصوت من مصدر آخر، أو تابع على مسؤوليتك."
+            return
+        }
+        let track = internalAudioTracks.first(where: { $0.isArabic }) ?? internalAudioTracks.first
+        if let track {
+            selectInternalAudioTrack(track.id)
+        }
+    }
 
     // MARK: - تحميل البث
 
     /// يحمّل رابط بث مباشر في المشغّل المناسب. يعيد true إن كان الرابط صالحاً.
     @discardableResult
     func load(kind: StreamKind, urlString: String, name: String? = nil,
-              rememberLink: Bool = true, ref: ChannelRef? = nil) -> Bool {
+              rememberLink: Bool = true, ref: ChannelRef? = nil,
+              connectionConfirmed: Bool = false) -> Bool {
         let trimmed = urlString.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let url = URL(string: trimmed),
               let scheme = url.scheme?.lowercased(),
@@ -210,30 +356,73 @@ final class MatchEngine: ObservableObject {
             statusMessage = "الرابط غير صالح. الصق رابط بث مباشر يبدأ بـ http أو https."
             return false
         }
+
+        // وضع الاتصال الواحد: لا يُفتح البث الثاني من مصدر حدّه 1 قبل تأكيد صريح،
+        // لأن مجرد تحميل العنصر يطلب البث من الخادم.
+        if !connectionConfirmed, singleConnectionMode, kind == .audio || !useInternalAudio {
+            let prospectiveVideo = kind == .video ? ref : selectedVideoRef
+            let prospectiveAudio = kind == .audio ? ref : selectedAudioRef
+            if let videoRef = prospectiveVideo, let audioRef = prospectiveAudio,
+               let sourceId = videoRef.sourceId, sourceId == audioRef.sourceId,
+               maxConnections(for: sourceId) == 1 {
+                let pairKey = "\(sourceId.uuidString)|\(videoRef.channelKey ?? "")|\(audioRef.channelKey ?? "")"
+                if pairKey != confirmedPairKey {
+                    let previousRef = kind == .video ? selectedVideoRef : selectedAudioRef
+                    let wasInternalAudio = useInternalAudio
+                    setSelectedRef(ref, kind: kind)
+                    // تحميل صوت خارجي يعني ترك الصوت الداخلي؛ نعكس ذلك مؤقتاً
+                    // حتى يرى حارس التحذير الخطر، ونعيده عند الإلغاء.
+                    if kind == .audio { useInternalAudio = false }
+                    pendingCancelAction = { [weak self] in
+                        guard let self else { return }
+                        self.setSelectedRef(previousRef, kind: kind)
+                        self.useInternalAudio = wasInternalAudio
+                        self.applyVolumes()
+                    }
+                    _ = guardSingleConnection { [weak self] in
+                        _ = self?.load(kind: kind, urlString: trimmed, name: name,
+                                       rememberLink: rememberLink, ref: ref,
+                                       connectionConfirmed: true)
+                    }
+                    return false
+                }
+            }
+        }
+
         statusMessage = nil
         setSelectedRef(ref, kind: kind)
+        if kind == .audio {
+            // اختيار صوت خارجي صراحة يلغي وضع الصوت الداخلي.
+            useInternalAudio = false
+        }
 
         let item = AVPlayerItem(url: url)
         switch kind {
         case .video:
+            closeStream(kind: .video)
             videoURL = url
             videoName = name ?? linkTitle(trimmed)
             videoState = .loading
+            internalAudioTracks = []
+            selectedInternalAudioTrackId = nil
+            internalAudioGroup = nil
+            internalAudioOptions = []
             videoPlayer.replaceCurrentItem(with: item)
-            videoPlayer.volume = Float(min(max(originalVolume, 0), 1))
             observe(item: item, kind: .video)
+            inspectInternalAudioTracks(for: item)
             if rememberLink { remember(link: trimmed, kind: .video) }
         case .audio:
+            closeStream(kind: .audio)
             audioURL = url
             audioName = name ?? linkTitle(trimmed)
             audioState = .loading
             audioPlayer.replaceCurrentItem(with: item)
-            audioPlayer.volume = Float(min(max(commentaryVolume, 0), 1))
             observe(item: item, kind: .audio)
             if rememberLink { remember(link: trimmed, kind: .audio) }
         }
+        applyVolumes()
 
-        if isPlaying, waitingKind != kind {
+        if isPlaying, waitingKind != kind, kind == .video || !useInternalAudio {
             // بث جديد أثناء التشغيل: يبدأ من الحافة الحية، والإزاحة الحالية
             // تبقى تقريبية حتى يضغط المستخدم «مزامنة من البث المباشر».
             player(for: kind).play()
@@ -243,6 +432,150 @@ final class MatchEngine: ObservableObject {
 
     private func player(for kind: StreamKind) -> AVPlayer {
         kind == .video ? videoPlayer : audioPlayer
+    }
+
+    /// إغلاق بث فوراً وإلغاء تحميله حتى لا يبقى اتصال معلّق عند المزوّد.
+    /// الرابط والاختيار يبقيان لإعادة التشغيل لاحقاً.
+    func closeStream(kind: StreamKind) {
+        let player = player(for: kind)
+        player.pause()
+        player.replaceCurrentItem(with: nil)
+        switch kind {
+        case .video:
+            videoStatusObservation?.invalidate()
+            videoStatusObservation = nil
+            if videoURL != nil { videoState = .idle }
+        case .audio:
+            audioStatusObservation?.invalidate()
+            audioStatusObservation = nil
+            if audioURL != nil { audioState = .idle }
+        }
+    }
+
+    /// إعادة إنشاء عناصر المشغّلين بعد إغلاقهما عند الإيقاف.
+    private func ensureLoadedItems() {
+        if let videoURL, videoPlayer.currentItem == nil {
+            let item = AVPlayerItem(url: videoURL)
+            videoState = .loading
+            videoPlayer.replaceCurrentItem(with: item)
+            observe(item: item, kind: .video)
+            inspectInternalAudioTracks(for: item)
+        }
+        if !useInternalAudio, let audioURL, audioPlayer.currentItem == nil {
+            let item = AVPlayerItem(url: audioURL)
+            audioState = .loading
+            audioPlayer.replaceCurrentItem(with: item)
+            observe(item: item, kind: .audio)
+        }
+        applyVolumes()
+    }
+
+    // MARK: - مسارات الصوت الداخلية في قناة الفيديو
+
+    /// فحص مسارات الصوت المتاحة داخل بث الفيديو نفسه واختيار العربية تلقائياً.
+    private func inspectInternalAudioTracks(for item: AVPlayerItem) {
+        Task { [weak self] in
+            let group = try? await item.asset.loadMediaSelectionGroup(for: .audible)
+            guard let self, self.videoPlayer.currentItem === item else { return }
+            guard let group, !group.options.isEmpty else {
+                self.internalAudioTracks = []
+                self.selectedInternalAudioTrackId = nil
+                self.internalAudioGroup = nil
+                self.internalAudioOptions = []
+                if self.useInternalAudio {
+                    self.useInternalAudio = false
+                    self.applyVolumes()
+                    self.connectionMessage = "قناة الفيديو الحالية لا تحتوي مسارات صوت متعددة، فعاد التطبيق للصوت الخارجي."
+                }
+                return
+            }
+            self.internalAudioGroup = group
+            self.internalAudioOptions = group.options
+            self.internalAudioTracks = group.options.enumerated().map { index, option in
+                InternalAudioTrack(
+                    id: index,
+                    name: option.displayName,
+                    languageCode: option.locale?.language.languageCode?.identifier
+                        ?? option.extendedLanguageTag
+                )
+            }
+            // الاختيار التلقائي: لغة محفوظة من قناة مدمجة، ثم العربية،
+            // ثم المسار الحالي في البث، ثم الأول.
+            var chosen: InternalAudioTrack?
+            if let preferred = self.preferredInternalAudioLanguage {
+                chosen = self.internalAudioTracks.first {
+                    $0.languageCode?.lowercased().hasPrefix(preferred.lowercased()) == true
+                }
+            }
+            if chosen == nil {
+                chosen = self.internalAudioTracks.first(where: { $0.isArabic })
+            }
+            if chosen == nil,
+               let current = item.currentMediaSelection.selectedMediaOption(in: group),
+               let index = group.options.firstIndex(of: current) {
+                chosen = self.internalAudioTracks.first(where: { $0.id == index })
+            }
+            chosen = chosen ?? self.internalAudioTracks.first
+            self.selectedInternalAudioTrackId = chosen?.id
+
+            if self.useInternalAudio {
+                self.applyInternalAudioSelection()
+            } else if let chosen, chosen.isArabic, self.audioURL == nil {
+                // لا صوت خارجي مختاراً والعربية موجودة داخل القناة:
+                // تفعيلها فوراً باتصال واحد ومزامنة كاملة.
+                self.enableInternalAudio()
+                self.connectionMessage = "وجدت مسار صوت عربي داخل قناة الفيديو وفعّلته: اتصال واحد ومزامنة كاملة دون بث صوت ثانٍ."
+            } else if self.internalAudioTracks.contains(where: { $0.isArabic }) {
+                self.connectionMessage = "قناة الفيديو تحتوي مسار صوت عربي داخلياً؛ فعّله من بطاقة «الاتصال والصوت الداخلي» ليعمل باتصال واحد."
+            }
+        }
+    }
+
+    private func applyInternalAudioSelection() {
+        guard let item = videoPlayer.currentItem,
+              let group = internalAudioGroup,
+              let id = selectedInternalAudioTrackId,
+              internalAudioOptions.indices.contains(id) else { return }
+        item.select(internalAudioOptions[id], in: group)
+    }
+
+    func selectInternalAudioTrack(_ id: Int) {
+        guard internalAudioTracks.contains(where: { $0.id == id }) else { return }
+        selectedInternalAudioTrackId = id
+        preferredInternalAudioLanguage = internalAudioTracks.first(where: { $0.id == id })?.languageCode
+        enableInternalAudio()
+    }
+
+    /// تفعيل الصوت من داخل قناة الفيديو وإغلاق مشغّل الصوت الخارجي فوراً.
+    func enableInternalAudio() {
+        guard hasVideo, !internalAudioTracks.isEmpty else {
+            connectionMessage = "لا مسارات صوت داخلية متاحة في قناة الفيديو الحالية."
+            return
+        }
+        useInternalAudio = true
+        cancelWait()
+        closeStream(kind: .audio)
+        applyInternalAudioSelection()
+        applyVolumes()
+        connectionMessage = "اتصال واحد: الصوت من داخل القناة، ومشغّل الصوت الخارجي أُغلق."
+        if isPlaying {
+            ensureLoadedItems()
+            videoPlayer.play()
+        }
+    }
+
+    /// العودة للصوت الخارجي المختار سابقاً إن وُجد.
+    func disableInternalAudio() {
+        useInternalAudio = false
+        applyVolumes()
+        if let audioURL {
+            _ = load(kind: .audio, urlString: audioURL.absoluteString,
+                     name: audioName.isEmpty ? nil : audioName,
+                     rememberLink: false, ref: selectedAudioRef)
+            connectionMessage = "عاد الصوت الخارجي. \(connectionStatusText)."
+        } else {
+            connectionMessage = "اختر قناة صوت خارجية، ويُفضَّل أن تكون من مصدر مختلف عن مصدر الصورة عند حد اتصال واحد."
+        }
     }
 
     private func observe(item: AVPlayerItem, kind: StreamKind) {
@@ -322,18 +655,26 @@ final class MatchEngine: ObservableObject {
             statusMessage = "حمّل رابط قناة الفيديو ورابط صوت التعليق أولاً."
             return
         }
+        guard guardSingleConnection(pending: { [weak self] in self?.play() }) else { return }
         statusMessage = nil
         isPlaying = true
         Task { await syncToLiveEdgeAndApplyOffset() }
     }
 
+    /// إيقاف وإغلاق البثين فوراً حتى لا يبقى اتصال معلّق عند المزوّد.
+    /// الروابط والاختيارات تبقى، والتشغيل التالي يعيد التحميل والمزامنة.
     func pause() {
         isPlaying = false
         cancelWait()
-        videoPlayer.pause()
-        audioPlayer.pause()
+        closeStream(kind: .video)
+        closeStream(kind: .audio)
+        internalAudioTracks = []
+        selectedInternalAudioTrackId = nil
+        internalAudioGroup = nil
+        internalAudioOptions = []
         // الإيقاف يفسد الإزاحة في بث حي؛ التشغيل التالي يزامن من الحافة الحية.
         appliedOffset = 0
+        statusMessage = "أُوقف التشغيل وأُغلق البثان لتحرير الاتصال عند المزوّد. اضغط «تشغيل المباراة» للعودة من البث المباشر."
     }
 
     /// إعادة الطرفين إلى الحافة الحية وتطبيق الإزاحة من جديد.
@@ -342,6 +683,7 @@ final class MatchEngine: ObservableObject {
             statusMessage = "حمّل رابط قناة الفيديو ورابط صوت التعليق أولاً."
             return
         }
+        guard guardSingleConnection(pending: { [weak self] in self?.syncFromLive() }) else { return }
         statusMessage = nil
         isPlaying = true
         Task { await syncToLiveEdgeAndApplyOffset() }
@@ -350,6 +692,7 @@ final class MatchEngine: ObservableObject {
     private func syncToLiveEdgeAndApplyOffset() async {
         cancelWait()
         appliedOffset = 0
+        ensureLoadedItems()
 
         // إيقاف مؤقت أثناء القفز للحافة الحية حتى يبدأ الطرفان معاً.
         videoPlayer.pause()
@@ -627,15 +970,17 @@ final class MatchEngine: ObservableObject {
         let video = videoURL.trimmingCharacters(in: .whitespacesAndNewlines)
         let audio = audioURL.trimmingCharacters(in: .whitespacesAndNewlines)
         let hasVideoSource = videoRef != nil || !video.isEmpty
-        let hasAudioSource = audioRef != nil || !audio.isEmpty
+        let hasAudioSource = useInternalAudio || audioRef != nil || !audio.isEmpty
         guard hasVideoSource, hasAudioSource else {
-            statusMessage = "للحفظ: اختر قناة صورة وقناة صوت أولاً، أو ضع رابطيهما المباشرين."
+            statusMessage = "للحفظ: اختر قناة صورة وقناة صوت أولاً، أو فعّل مسار صوت داخلياً، أو ضع رابطيهما المباشرين."
             return false
         }
         var trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmedName.isEmpty {
             let videoLabel = videoRef?.channelName ?? videoName
-            let audioLabel = audioRef?.channelName ?? audioName
+            let audioLabel = useInternalAudio
+                ? "صوت داخلي"
+                : (audioRef?.channelName ?? audioName)
             trimmedName = "\(videoLabel.isEmpty ? "صورة" : videoLabel) + \(audioLabel.isEmpty ? "صوت" : audioLabel)"
         }
         let setup = MatchSetup(
@@ -647,7 +992,10 @@ final class MatchEngine: ObservableObject {
             videoRef: videoRef,
             audioRef: audioRef,
             videoDelayMs: videoDelayMs,
-            audioDelayMs: audioDelayMs
+            audioDelayMs: audioDelayMs,
+            useInternalAudio: useInternalAudio,
+            internalAudioLanguage: internalAudioTracks
+                .first(where: { $0.id == selectedInternalAudioTrackId })?.languageCode
         )
         if let id, let index = setups.firstIndex(where: { $0.id == id }) {
             setups[index] = setup
@@ -673,10 +1021,36 @@ final class MatchEngine: ObservableObject {
         videoDelayMs = setup.effectiveVideoDelayMs
         audioDelayMs = setup.effectiveAudioDelayMs
         appliedOffset = 0
+        preferredInternalAudioLanguage = setup.internalAudioLanguage
+        setSelectedRef(nil, kind: .video)
+        setSelectedRef(nil, kind: .audio)
+        useInternalAudio = setup.useInternalAudio == true
         Task {
             let videoOK = await loadRef(setup.videoRef, fallbackURL: setup.videoURL, kind: .video)
+            guard videoOK else { return }
+            if setup.useInternalAudio == true {
+                // الصوت من داخل قناة الفيديو: اتصال واحد ولا بث صوت ثانٍ.
+                closeStream(kind: .audio)
+                applyVolumes()
+                // امنح فحص مسارات الصوت فرصة الاكتمال قبل التشغيل.
+                for _ in 0..<30 where internalAudioTracks.isEmpty {
+                    try? await Task.sleep(nanoseconds: 100_000_000)
+                }
+                if internalAudioTracks.isEmpty {
+                    useInternalAudio = false
+                    connectionMessage = "هذه القناة المدمجة محفوظة بصوت داخلي، لكن قناة الفيديو الحالية لا تعرض مسارات صوت متعددة الآن. اختر صوتاً خارجياً، ويُفضَّل من مصدر آخر."
+                    return
+                }
+                enableInternalAudio()
+                isPlaying = true
+                await syncToLiveEdgeAndApplyOffset()
+                return
+            }
             let audioOK = await loadRef(setup.audioRef, fallbackURL: setup.audioURL, kind: .audio)
-            if videoOK, audioOK {
+            if audioOK {
+                // حارس الاتصال الواحد داخل load قد أجّل تحميل الصوت للتحذير؛
+                // عندها لا نبدأ التشغيل حتى يؤكد المستخدم.
+                guard guardSingleConnection(pending: { [weak self] in self?.play() }) else { return }
                 isPlaying = true
                 await syncToLiveEdgeAndApplyOffset()
             }

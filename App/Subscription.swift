@@ -105,6 +105,8 @@ extension MatchEngine {
     }
 
     func deleteSource(_ source: IPTVSource) {
+        if selectedVideoRef?.sourceId == source.id { closeStream(kind: .video) }
+        if selectedAudioRef?.sourceId == source.id { closeStream(kind: .audio) }
         setSources(sources.filter { $0.id != source.id })
         persistSources()
         KeychainStore.delete(sourceId: source.id)
@@ -224,6 +226,7 @@ extension MatchEngine {
         if status.lowercased() != "active", !status.isEmpty {
             throw SourceError.message("حساب «\(source.name)» حالته: \(status). قد يكون منتهياً أو موقوفاً؛ راجع مزوّدك.")
         }
+        setSourceMaxConnections(Self.flexInt(userInfo["max_connections"]), for: source.id)
         setAccountSummary(Self.accountSummary(userInfo: userInfo), for: source.id)
 
         // 2) التصنيفات
@@ -282,6 +285,12 @@ extension MatchEngine {
         }
         if let maxConnections = flexInt(userInfo["max_connections"]) {
             parts.append("الحد الأقصى للاتصالات: \(maxConnections)")
+            if maxConnections == 1 {
+                parts.append("اتصال واحد فقط: فعّل وضع الاتصال الواحد واختر الصوت من داخل القناة أو من مصدر آخر")
+            }
+        }
+        if let active = flexInt(userInfo["active_cons"]) {
+            parts.append("اتصالات نشطة الآن: \(active)")
         }
         return parts.joined(separator: " · ")
     }
@@ -335,7 +344,7 @@ extension MatchEngine {
                           tooLargeMessage: String) async throws -> Data {
         var request = URLRequest(url: url)
         request.timeoutInterval = timeout
-        request.setValue("Moalliq/2.1", forHTTPHeaderField: "User-Agent")
+        request.setValue("Moalliq/2.1.1", forHTTPHeaderField: "User-Agent")
         let (data, response) = try await URLSession.shared.data(for: request)
         if let http = response as? HTTPURLResponse {
             if http.statusCode == 401 || http.statusCode == 403 {
@@ -470,6 +479,10 @@ extension MatchEngine {
 
     /// حساب فرق التوقيت بين البثين من EXT-X-PROGRAM-DATE-TIME وتطبيقه.
     func autoSync() {
+        if useInternalAudio {
+            autoSyncMessage = "الصوت من داخل قناة الفيديو نفسه، فالمزامنة كاملة أصلاً ولا حاجة لمزامنة تلقائية أو يدوية."
+            return
+        }
         guard hasVideo, hasAudio, let videoURL = currentVideoURL,
               let audioURL = currentAudioURL else {
             autoSyncMessage = "اختر قناة الصورة وقناة الصوت أولاً ثم اضغط «مزامنة تلقائية»."
@@ -516,7 +529,7 @@ extension MatchEngine {
 
     /// إعادة فحص الانحراف وتصحيحه إن تجاوز ثانيتين.
     private func recheckDrift() async {
-        guard autoRecheckEnabled, isPlaying, hasVideo, hasAudio,
+        guard autoRecheckEnabled, isPlaying, !useInternalAudio, hasVideo, hasAudio,
               let videoURL = currentVideoURL, let audioURL = currentAudioURL else {
             return
         }

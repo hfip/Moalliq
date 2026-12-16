@@ -37,6 +37,7 @@ struct ContentView: View {
                 header
                 playerCard
                 controlsCard
+                connectionCard
                 howToCard
                 sourcesCard
                 channelsCard
@@ -63,6 +64,29 @@ struct ContentView: View {
         }
         .sheet(isPresented: $showMergedEditor) {
             mergedEditorSheet
+        }
+        .confirmationDialog(
+            "تحذير: حد الاتصالات واحد",
+            isPresented: Binding(
+                get: { engine.connectionWarning != nil },
+                set: { if !$0 { engine.cancelConnectionWarning() } }
+            ),
+            titleVisibility: .visible
+        ) {
+            Button("تجربة مسارات الصوت الداخلية") {
+                engine.tryInternalAudioFromWarning()
+            }
+            Button("اختيار الصوت من مصدر آخر") {
+                engine.chooseOtherAudioSourceFromWarning()
+            }
+            Button("المتابعة على مسؤوليتي", role: .destructive) {
+                engine.confirmConnectionWarning()
+            }
+            Button("إلغاء", role: .cancel) {
+                engine.cancelConnectionWarning()
+            }
+        } message: {
+            Text(engine.connectionWarning?.message ?? "")
         }
     }
 
@@ -172,13 +196,114 @@ struct ContentView: View {
         .cardStyle()
     }
 
+    // MARK: - الاتصال الواحد ومسارات الصوت الداخلية
+
+    private var connectionCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            sectionTitle("الاتصال والصوت الداخلي")
+
+            HStack(spacing: 8) {
+                Image(systemName: engine.useInternalAudio
+                      ? "checkmark.shield.fill"
+                      : (engine.singleConnectionRiskSource == nil ? "link" : "exclamationmark.triangle.fill"))
+                    .foregroundStyle(engine.useInternalAudio
+                                     ? .green
+                                     : (engine.singleConnectionRiskSource == nil ? .secondary : .orange))
+                Text(engine.connectionStatusText)
+                    .font(.headline)
+                    .foregroundStyle(.white)
+            }
+            Text(engine.connectionStatusDetail)
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+
+            Toggle("وضع الاتصال الواحد: منع بث ثانٍ من مصدر حدّه 1 دون تأكيدي",
+                   isOn: $engine.singleConnectionMode)
+                .font(.subheadline)
+                .foregroundStyle(.white)
+
+            Divider().overlay(Color.white.opacity(0.12))
+
+            Text("مسارات الصوت داخل قناة الفيديو")
+                .font(.subheadline.bold())
+                .foregroundStyle(.white)
+
+            if !engine.hasVideo {
+                Text("حمّل قناة الفيديو أولاً؛ إن احتوت مسارات صوت متعددة (مثل عربي/إنجليزي) ستظهر هنا، وتفعيل العربية منها يعمل باتصال واحد ومزامنة كاملة.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            } else if engine.internalAudioTracks.isEmpty {
+                Text(engine.videoState == .idle
+                     ? "البث مغلق الآن لتحرير الاتصال؛ شغّل المباراة وسيُفحص صوت القناة الداخلي تلقائياً."
+                     : "لا مسارات صوت ظاهرة في قناة الفيديو الحالية بعد. إن لم يظهر مسار عربي، فالأسلم عند حد اتصال واحد: اختيار الصوت من مصدر آخر، فلا يستهلك اتصالاً من اشتراك الصورة.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            } else {
+                ForEach(engine.internalAudioTracks) { track in
+                    Button {
+                        engine.selectInternalAudioTrack(track.id)
+                    } label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: engine.useInternalAudio
+                                  && engine.selectedInternalAudioTrackId == track.id
+                                  ? "checkmark.circle.fill" : "circle")
+                                .foregroundStyle(engine.useInternalAudio
+                                                 && engine.selectedInternalAudioTrackId == track.id
+                                                 ? .green : .secondary)
+                            Text(track.displayName)
+                                .foregroundStyle(.white)
+                            if track.isArabic {
+                                Text("عربي")
+                                    .font(.caption.bold())
+                                    .foregroundStyle(.green)
+                            }
+                            Spacer()
+                        }
+                    }
+                }
+                if engine.useInternalAudio {
+                    Button {
+                        engine.disableInternalAudio()
+                    } label: {
+                        Label("إيقاف الصوت الداخلي والعودة لصوت خارجي", systemImage: "speaker.wave.2")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.bordered)
+                } else {
+                    Text("اضغط مساراً لتفعيله؛ سيُغلق مشغّل الصوت الخارجي فوراً ويعمل الصوت من بث الفيديو نفسه.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+
+            Text("تنبيه صادق: قناتان مختلفتان من الخادم نفسه = بثّان = اتصالان عند المزوّد، ولا توجد حيلة محلية تلغي ذلك. وعند إيقاف التشغيل أو تبديل القناة يُغلق البث السابق فوراً حتى لا يبقى اتصال معلّق.")
+                .font(.caption)
+                .foregroundStyle(.orange)
+
+            if let message = engine.connectionMessage {
+                Text(message)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .cardStyle()
+    }
+
+    private var footerNote: some View {
+        Text("كل المصادر والروابط منك؛ لا اشتراكات أو قنوات مدمجة في «معلّق».")
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .frame(maxWidth: .infinity, alignment: .center)
+    }
+
     private var howToCard: some View {
         VStack(alignment: .leading, spacing: 6) {
             sectionTitle("طريقة الاستخدام")
             Text("١ — أضف مصدر قنواتك: اشتراك IPTV (Xtream) أو قائمة M3U باسم، ويمكنك إضافة مصادر متعددة.")
             Text("٢ — من قائمة القنوات اختر القناة الأجنبية بزر «صورة» وقناة التعليق العربي بزر «صوت»، ولو من مصدرين مختلفين.")
-            Text("٣ — اضغط «تشغيل المباراة» ثم «مزامنة تلقائية»؛ وإن سبق التعليق الصورة أو تأخر، اضبط يدوياً حتى يتطابقا.")
-            Text("٤ — احفظ اختيارك «قناة مدمجة» باسم اختياري مع تأخير بدء كل مصدر، لاستعادتها بضغطة قبل كل مباراة.")
+            Text("٣ — إن كان حد اشتراكك اتصالاً واحداً: جرّب أولاً مسار الصوت العربي داخل قناة الفيديو من بطاقة «الاتصال والصوت الداخلي»، أو اختر الصوت من مصدر آخر؛ قناتان من الاشتراك نفسه قد تُحسبان اتصالين.")
+            Text("٤ — اضغط «تشغيل المباراة» ثم «مزامنة تلقائية» للصوت الخارجي؛ وإن سبق التعليق الصورة أو تأخر، اضبط يدوياً حتى يتطابقا. الصوت الداخلي لا يحتاج مزامنة.")
+            Text("٥ — احفظ اختيارك «قناة مدمجة» باسم اختياري مع تأخير بدء كل مصدر، لاستعادتها بضغطة قبل كل مباراة.")
         }
         .font(.footnote)
         .foregroundStyle(.secondary)
@@ -316,7 +441,13 @@ struct ContentView: View {
                 }
             }
             .buttonStyle(.borderedProminent)
-            .disabled(engine.isAutoSyncing || !engine.hasVideo || !engine.hasAudio)
+            .disabled(engine.isAutoSyncing || engine.useInternalAudio || !engine.hasVideo || !engine.hasAudio)
+
+            if engine.useInternalAudio {
+                Text("الصوت الداخلي متزامن مع الصورة أصلاً لأنه من البث نفسه، فلا حاجة لمزامنة تلقائية أو يدوية.")
+                    .font(.footnote)
+                    .foregroundStyle(.green)
+            }
 
             Toggle("إعادة فحص تلقائية كل دقيقة وتصحيح الانحراف", isOn: $engine.autoRecheckEnabled)
                 .font(.subheadline)
@@ -511,6 +642,9 @@ struct ContentView: View {
         } else {
             parts.append("لم تُحمَّل قنواته بعد")
         }
+        if let maxConnections = source.maxConnections {
+            parts.append("حد الاتصالات: \(maxConnections)")
+        }
         return parts.joined(separator: " · ")
     }
 
@@ -655,7 +789,9 @@ struct ContentView: View {
             HStack(spacing: 6) {
                 Image(systemName: engine.selectedAudioRef == nil ? "speaker.wave.2" : "checkmark.circle.fill")
                     .foregroundStyle(engine.selectedAudioRef == nil ? .secondary : .green)
-                Text("قناة الصوت: \(engine.selectedAudioRef?.channelName ?? (engine.audioName.isEmpty ? "لم تُختر بعد" : engine.audioName))")
+                Text(engine.useInternalAudio
+                     ? "قناة الصوت: مسار داخلي في قناة الفيديو (اتصال واحد)"
+                     : "قناة الصوت: \(engine.selectedAudioRef?.channelName ?? (engine.audioName.isEmpty ? "لم تُختر بعد" : engine.audioName))")
                     .font(.subheadline)
                     .foregroundStyle(.white)
                     .lineLimit(1)
@@ -815,7 +951,9 @@ struct ContentView: View {
 
     private func mergedSubtitle(_ setup: MatchSetup) -> String {
         let video = setup.videoRef?.channelName ?? "رابط فيديو"
-        let audio = setup.audioRef?.channelName ?? "رابط صوت"
+        let audio = setup.useInternalAudio == true
+            ? "مسار صوت داخلي (اتصال واحد)"
+            : (setup.audioRef?.channelName ?? "رابط صوت")
         return "صورة: \(video) · صوت: \(audio) · تأخير الصورة \(setup.effectiveVideoDelayMs)ms · تأخير الصوت \(setup.effectiveAudioDelayMs)ms · \(offsetDescription(setup.offsetSeconds))"
     }
 
@@ -829,8 +967,10 @@ struct ContentView: View {
                                    value: engine.selectedVideoRef?.channelName
                                        ?? (engine.videoName.isEmpty ? "لم تُختر" : engine.videoName))
                     LabeledContent("قناة الصوت",
-                                   value: engine.selectedAudioRef?.channelName
-                                       ?? (engine.audioName.isEmpty ? "لم تُختر" : engine.audioName))
+                                   value: engine.useInternalAudio
+                                       ? "مسار داخلي في قناة الفيديو (اتصال واحد)"
+                                       : (engine.selectedAudioRef?.channelName
+                                           ?? (engine.audioName.isEmpty ? "لم تُختر" : engine.audioName)))
                     LabeledContent("إزاحة المزامنة",
                                    value: "\(Int(engine.targetOffset)) ثانية (\(engine.offsetSource.title))")
                 }

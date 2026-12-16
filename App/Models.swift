@@ -46,13 +46,17 @@ struct MatchSetup: Identifiable, Codable, Equatable {
     var audioRef: ChannelRef?
     var videoDelayMs: Int?
     var audioDelayMs: Int?
+    /// الصوت من مسار داخلي في قناة الفيديو نفسها (اتصال واحد).
+    var useInternalAudio: Bool?
+    var internalAudioLanguage: String?
 
     var effectiveVideoDelayMs: Int { videoDelayMs ?? 0 }
     var effectiveAudioDelayMs: Int { audioDelayMs ?? 0 }
 
     init(id: UUID = UUID(), name: String, videoURL: String, audioURL: String,
          offsetSeconds: Double, videoRef: ChannelRef? = nil, audioRef: ChannelRef? = nil,
-         videoDelayMs: Int = 0, audioDelayMs: Int = 0) {
+         videoDelayMs: Int = 0, audioDelayMs: Int = 0,
+         useInternalAudio: Bool = false, internalAudioLanguage: String? = nil) {
         self.id = id
         self.name = name
         self.videoURL = videoURL
@@ -62,6 +66,8 @@ struct MatchSetup: Identifiable, Codable, Equatable {
         self.audioRef = audioRef
         self.videoDelayMs = videoDelayMs
         self.audioDelayMs = audioDelayMs
+        self.useInternalAudio = useInternalAudio
+        self.internalAudioLanguage = internalAudioLanguage
     }
 }
 
@@ -88,15 +94,19 @@ struct IPTVSource: Identifiable, Codable, Equatable {
     var host: String?
     var username: String?
     var playlistURL: String?
+    /// حد الاتصالات المتزامنة كما أبلغه خادم Xtream (max_connections).
+    var maxConnections: Int?
 
     init(id: UUID = UUID(), name: String, kind: SourceKind,
-         host: String? = nil, username: String? = nil, playlistURL: String? = nil) {
+         host: String? = nil, username: String? = nil, playlistURL: String? = nil,
+         maxConnections: Int? = nil) {
         self.id = id
         self.name = name
         self.kind = kind
         self.host = host
         self.username = username
         self.playlistURL = playlistURL
+        self.maxConnections = maxConnections
     }
 }
 
@@ -159,4 +169,31 @@ func linkTitle(_ link: String) -> String {
         return name
     }
     return url.host ?? link
+}
+
+/// مسار صوت داخلي متاح في قناة الفيديو نفسها (HLS audio rendition).
+struct InternalAudioTrack: Identifiable, Equatable {
+    let id: Int
+    let name: String
+    let languageCode: String?
+
+    var isArabic: Bool {
+        if let languageCode, languageCode.lowercased().hasPrefix("ar") { return true }
+        return name.contains("عرب") || name.localizedCaseInsensitiveContains("arabic")
+    }
+
+    var displayName: String {
+        if let languageCode, !languageCode.isEmpty,
+           !name.localizedCaseInsensitiveContains(languageCode) {
+            return "\(name) (\(languageCode))"
+        }
+        return name
+    }
+}
+
+/// تحذير قبل بدء بث ثانٍ من مصدر حدّه اتصال واحد.
+struct ConnectionWarning: Identifiable, Equatable {
+    let id = UUID()
+    let sourceName: String
+    let message: String
 }

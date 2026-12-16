@@ -8,7 +8,7 @@
 
 **Watch the match with the channel's picture and Arabic commentary audio, in sync.**
 
-الإصدار 2.1.0 · آيفون · iOS 18 فأحدث
+الإصدار 2.1.1 · آيفون · iOS 18 فأحدث
 
 </div>
 
@@ -26,6 +26,7 @@
 ### المزايا
 
 - مصادر قنوات متعددة محفوظة بأسماء: اشتراك IPTV ‏(Xtream: خادم واسم مستخدم وكلمة مرور في Keychain، مع التحقق من الحساب وحالته وتاريخ انتهائه) وقوائم M3U، وعدد قنوات كل مصدر ظاهر، ويمكن أن تكون قناة الصورة من مصدر وقناة الصوت من مصدر آخر.
+- **وضع الاتصال الواحد:** يقرأ التطبيق حد الاتصالات `max_connections` من حساب Xtream ويعرضه. الحقيقة بصدق: قناتان مختلفتان من الخادم نفسه = بثّان = اتصالان عند المزوّد، ولا توجد حيلة محلية تلغي ذلك. الحلول الثلاثة: (١) مسار صوت عربي داخل قناة الفيديو نفسها إن احتوت مسارات متعددة، يُختار تلقائياً إن وُجد مع منتقٍ يدوي، فيعمل باتصال واحد ومزامنة كاملة ويُغلق مشغّل الصوت الخارجي؛ (٢) تحذير قبل فتح بث ثانٍ من مصدر حدّه 1 مع خيارات المتابعة على مسؤوليتك أو صوت من مصدر آخر أو تجربة المسارات الداخلية، ووضع «اتصال واحد» مفعّل افتراضياً يمنع البث الثاني دون تأكيد صريح؛ (٣) اختيار الصوت من مصدر مختلف (قائمة صوتية أو اشتراك ثانٍ أو رابط مباشر) فلا يستهلك اتصالاً من اشتراك الصورة، وهو الاقتراح الافتراضي عند حد 1. حالة الاتصالات ظاهرة دائماً: «اتصال واحد» أو «اتصالان من المصدر نفسه» أو «مصدران مختلفان»، وعند الإيقاف أو تبديل القناة يُغلق البث السابق فوراً حتى لا يبقى اتصال معلّق.
 - متصفح قنوات ببحث فوري وفلتر تصنيفات، وكل قناة لها زر «صورة» وزر «صوت» مع علامة اختيار خضراء على القناتين المختارتين، ومفضلة ومؤخراً للقنوات.
 - «قناة مدمجة» محفوظة باسم اختياري تجمع مصدر الفيديو ومصدر الصوت وتأخير بدء كل منهما بالملي ثانية (خطوات 100ms) وإزاحة المزامنة، مع حفظ/إلغاء عند إنشائها أو تعديلها. قنوات الاشتراك تُحفظ بمعرّفها واسمها فقط، لا برابطها الكامل.
 - مزامنة تلقائية تحسب فرق التوقيت بين البثين من وسوم EXT-X-PROGRAM-DATE-TIME وتطبّقه، مع إعادة فحص اختيارية كل دقيقة لتصحيح الانحراف، وضبط يدوي يعمل فوقها للضبط الدقيق، ويظهر مصدر الإزاحة الحالية: تلقائية أم يدوية.
@@ -43,9 +44,10 @@
 
 1. أضف مصدر قنواتك في بطاقة «مصادر القنوات»: اشتراك IPTV ‏(Xtream) أو قائمة M3U باسم اختياري، ويمكنك إضافة مصادر متعددة.
 2. في «قنوات المصدر» ابحث واختر القناة الأجنبية بزر «صورة» وقناة التعليق العربي بزر «صوت»، ولو من مصدرين مختلفين. أو ضع رابطين مباشرين في بطاقتي الفيديو والصوت.
-3. اضغط «تشغيل المباراة» ثم «مزامنة تلقائية». يبدأ الطرفان من الحافة الحية، وصوت القناة الأصلي مكتوم.
-4. إن سبق التعليقُ الصورة أو تأخر عنها، اضبط يدوياً ‎+‎/‎-‎ حتى يتطابقا، وفعّل إعادة الفحص التلقائية إن أردت تصحيح الانحراف كل دقيقة.
-5. احفظ اختيارك «قناة مدمجة» باسم اختياري مع تأخير بدء كل مصدر بالملي ثانية، لاستعادتها بضغطة قبل كل مباراة.
+3. إن كان حد اشتراكك اتصالاً واحداً، جرّب أولاً مسار الصوت العربي داخل قناة الفيديو من بطاقة «الاتصال والصوت الداخلي» (اتصال واحد ومزامنة كاملة)، أو اختر الصوت من مصدر آخر. قناتان من الاشتراك نفسه قد تُحسبان اتصالين وسيحذّرك التطبيق قبل فتح البث الثاني.
+4. اضغط «تشغيل المباراة» ثم «مزامنة تلقائية» للصوت الخارجي. يبدأ الطرفان من الحافة الحية، وصوت القناة الأصلي مكتوم.
+5. إن سبق التعليقُ الصورة أو تأخر عنها، اضبط يدوياً ‎+‎/‎-‎ حتى يتطابقا، وفعّل إعادة الفحص التلقائية إن أردت تصحيح الانحراف كل دقيقة.
+6. احفظ اختيارك «قناة مدمجة» باسم اختياري مع تأخير بدء كل مصدر بالملي ثانية، لاستعادتها بضغطة قبل كل مباراة.
 
 ### حدود المزامنة في البث الحي — بصدق
 
@@ -53,6 +55,7 @@
 - الإيقاف المؤقت للمباراة يفسد الإزاحة، لأن البث الحي يستمر؛ عند التشغيل من جديد يزامن التطبيق من الحافة الحية ويطبّق إزاحتك المحفوظة.
 - المزامنة التلقائية تعتمد على وسم التوقيت EXT-X-PROGRAM-DATE-TIME في قائمتي البث؛ إن غاب من أي مصدر لا يمكن حسابها، ويخبرك التطبيق بذلك صراحة ويبقى الضبط اليدوي هو الحل. وحتى عند توفره، اختلاف التخزين المؤقت بين المشغّلين قد يترك فرقاً صغيراً يُصحَّح يدوياً.
 - قد تنحرف المزامنة ببطء مع طول المباراة بسبب اختلاف تأخير كل بث عن الآخر؛ صحّحها بضغطة ‎+1‎ أو ‎-1‎ عند الحاجة.
+- حد الاتصالات عند المزوّد لا يمكن تجاوزه محلياً: صورة وصوت من قناتين مختلفتين في الاشتراك نفسه بثّان منفصلان. المسار الصوتي الداخلي وحده يعمل باتصال واحد فعلاً، وإن لم تحتوِ القناة مساراً عربياً فالصوت من مصدر آخر هو الحل الأسلم لاشتراك الاتصال الواحد.
 - جودة الصورة والصوت وثباتهما يعتمدان على مصدرَي البث اللذين تدخلهما، وعلى اتصالك. الروابط التي تحتاج تسجيل دخول أو كوكيز غالباً لا تعمل.
 - الصيغ المدعومة هي ما يدعمه مشغّل iOS الأصلي، وفي مقدمتها HLS ‏(m3u8).
 
@@ -80,6 +83,7 @@ Moalliq is an iPhone match player that syncs a live video channel (m3u8) with a 
 ### Features
 
 - Multiple named channel sources: IPTV subscriptions (Xtream: host, username, password in Keychain, with account status and expiry check) and M3U playlists, each showing its channel count; the picture channel and audio channel can come from different sources.
+- **Single-connection mode:** the app reads `max_connections` from the Xtream account and shows it. Honestly: two different channels from the same server are two streams and count as two connections with the provider; no local trick changes that. The three real solutions: (1) an Arabic audio track inside the video channel itself when it carries multiple audio renditions, auto-selected when present with a manual picker, running on one connection in perfect sync while the external audio player is closed; (2) a warning before opening a second stream from a source limited to 1, offering continue-at-your-own-risk, audio from another source, or trying internal tracks, with single-connection mode on by default blocking the second stream without explicit confirmation; (3) audio from a different source (audio playlist, second subscription, or direct link), which uses no connection from the picture subscription and is the default suggestion at limit 1. Connection state is always shown ("one connection", "two connections from the same source", or "two different sources"), and stopping or switching channels closes the previous stream immediately so no connection stays hanging.
 - Channel browser with instant search and category filter; every channel has "صورة" (picture) and "صوت" (audio) buttons with a green check on the two selected channels, plus channel favorites and recents.
 - Saved "merged channel" with an optional name combining the video source, audio source, each source's start delay in milliseconds (100 ms steps), and the sync offset, with save/cancel when creating or editing. Subscription channels are stored by ID and name only, never by full URL.
 - Automatic sync that measures the timing difference between the two streams from EXT-X-PROGRAM-DATE-TIME tags and applies it, with optional per-minute drift recheck, manual fine-tuning on top, and a label showing whether the current offset is automatic or manual.
@@ -97,9 +101,10 @@ Moalliq is an iPhone match player that syncs a live video channel (m3u8) with a 
 
 1. Add your channel source in the sources card: an IPTV (Xtream) subscription or an M3U playlist with an optional name. You can add multiple sources.
 2. In the channel browser, search and pick the foreign channel with the "صورة" (picture) button and the Arabic commentary channel with the "صوت" (audio) button — even from two different sources. Or enter two direct links in the video/audio cards.
-3. Tap "تشغيل المباراة" (Play match), then "مزامنة تلقائية" (Automatic sync). Both streams start at the live edge with the original sound muted.
-4. If commentary is ahead of or behind the picture, fine-tune manually with +/-, and enable the automatic recheck to correct drift every minute.
-5. Save your choice as a "merged channel" with an optional name and each source's start delay in milliseconds, to restore it in one tap before every match.
+3. If your subscription allows only one connection, first try the Arabic audio track inside the video channel from the connection card (one connection, perfect sync), or pick audio from another source. Two channels from the same subscription may count as two connections, and the app warns before opening the second stream.
+4. Tap "تشغيل المباراة" (Play match), then "مزامنة تلقائية" (Automatic sync) for external audio. Both streams start at the live edge with the original sound muted.
+5. If commentary is ahead of or behind the picture, fine-tune manually with +/-, and enable the automatic recheck to correct drift every minute.
+6. Save your choice as a "merged channel" with an optional name and each source's start delay in milliseconds, to restore it in one tap before every match.
 
 ### Live-sync limits — honestly
 
@@ -107,6 +112,7 @@ Moalliq is an iPhone match player that syncs a live video channel (m3u8) with a 
 - Pausing the match breaks the offset because the live broadcast moves on; on play, the app resyncs from the live edge and reapplies your saved offset.
 - Automatic sync depends on the EXT-X-PROGRAM-DATE-TIME tag in both stream playlists; if either source lacks it, the app says so plainly and manual adjustment is the way. Even when present, differing player buffering can leave a small residual difference to correct manually.
 - Sync may drift slowly over a long match because each stream has its own latency; correct it with a +1 or -1 tap when needed.
+- The provider's connection limit cannot be bypassed locally: picture and audio from two different channels in the same subscription are two separate streams. Only an internal audio track truly runs on one connection; if the channel has no Arabic track, audio from another source is the safest option for a single-connection subscription.
 - Picture/audio quality and stability depend on the two stream sources you enter and on your connection. Links requiring login or cookies usually will not work.
 - Supported formats are those of the native iOS player, chiefly HLS (m3u8).
 
