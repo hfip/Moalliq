@@ -2,6 +2,7 @@ import AVKit
 import SwiftUI
 import Translation
 import UniformTypeIdentifiers
+import UIKit
 
 struct ContentView: View {
     @StateObject private var player = PlayerEngine()
@@ -16,6 +17,8 @@ struct ContentView: View {
     @State private var statusMessage: String?
     @State private var scrubValue: Double?
     @State private var translationConfiguration: TranslationSession.Configuration?
+    @AppStorage("recentVideoLinks") private var recentLinksStorage = ""
+    @State private var recentLinks: [String] = []
 
     var body: some View {
         ScrollView {
@@ -40,6 +43,7 @@ struct ContentView: View {
         }
         .background(Color.black.ignoresSafeArea())
         .onAppear {
+            loadRecentLinks()
             player.onTime = { time in
                 engine.handleTime(time, isPlaying: player.userIntentPlaying)
             }
@@ -230,6 +234,55 @@ struct ContentView: View {
                 }
                 .buttonStyle(.bordered)
             }
+
+            Button {
+                pasteFromClipboard()
+            } label: {
+                Label("الصق الرابط من الحافظة وشغّله", systemImage: "doc.on.clipboard")
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.bordered)
+
+            if !recentLinks.isEmpty {
+                HStack {
+                    Text("آخر الروابط")
+                        .font(.subheadline.bold())
+                        .foregroundStyle(.white)
+                    Spacer()
+                    Button("مسح الكل") {
+                        recentLinks = []
+                        saveRecentLinks()
+                    }
+                    .font(.footnote)
+                }
+                ForEach(recentLinks, id: \.self) { link in
+                    HStack(spacing: 8) {
+                        Button {
+                            videoURLText = link
+                            loadVideoFromURLText()
+                        } label: {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(recentLinkTitle(link))
+                                    .font(.subheadline)
+                                    .foregroundStyle(.white)
+                                    .lineLimit(1)
+                                Text(link)
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                                    .environment(\.layoutDirection, .leftToRight)
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        Button(role: .destructive) {
+                            recentLinks.removeAll { $0 == link }
+                            saveRecentLinks()
+                        } label: {
+                            Image(systemName: "trash")
+                        }
+                    }
+                }
+            }
         }
         .cardStyle()
     }
@@ -417,6 +470,46 @@ struct ContentView: View {
         engine.resetSync()
         player.load(url: url, name: url.lastPathComponent.isEmpty ? trimmed : url.lastPathComponent)
         statusMessage = nil
+        rememberLink(trimmed)
+    }
+
+    private func pasteFromClipboard() {
+        guard let text = UIPasteboard.general.string?
+            .trimmingCharacters(in: .whitespacesAndNewlines),
+              !text.isEmpty else {
+            statusMessage = "الحافظة فارغة. انسخ رابط الفيديو أولاً ثم اضغط الزر."
+            return
+        }
+        videoURLText = text
+        loadVideoFromURLText()
+    }
+
+    private func rememberLink(_ link: String) {
+        recentLinks.removeAll { $0 == link }
+        recentLinks.insert(link, at: 0)
+        recentLinks = Array(recentLinks.prefix(10))
+        saveRecentLinks()
+    }
+
+    private func loadRecentLinks() {
+        guard let data = recentLinksStorage.data(using: .utf8),
+              let links = try? JSONDecoder().decode([String].self, from: data) else {
+            return
+        }
+        recentLinks = links
+    }
+
+    private func saveRecentLinks() {
+        if let data = try? JSONEncoder().encode(recentLinks),
+           let text = String(data: data, encoding: .utf8) {
+            recentLinksStorage = text
+        }
+    }
+
+    private func recentLinkTitle(_ link: String) -> String {
+        guard let url = URL(string: link) else { return link }
+        let name = url.lastPathComponent.removingPercentEncoding ?? url.lastPathComponent
+        return name.isEmpty ? (url.host ?? link) : name
     }
 
     private func loadSubtitleText(_ text: String, name: String) {
