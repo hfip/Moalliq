@@ -148,9 +148,9 @@ final class MatchEngine: ObservableObject {
 
     // آخر الروابط والإعدادات المحفوظة (محلياً فقط)
     /// مكتبات صوتيات مستوردة من ملفات الجهاز أو روابط المستخدم.
-    @Published private(set) var audioLibraries: [AudioFileLibrary] = []
+    @Published var audioLibraries: [AudioFileLibrary] = []
     @Published var audioFileMessage: String?
-    @Published private(set) var isImportingAudioFile = false
+    @Published var isImportingAudioFile = false
     /// اسم مكتبة الصوتيات التي جاء منها الصوت الحالي، لعرض مصدره.
     @Published private(set) var selectedAudioLibraryName: String?
     /// هل توكن صوتيات المستخدم محفوظ في Keychain؟ القيمة لا تُعرض أبداً.
