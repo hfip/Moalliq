@@ -18,11 +18,18 @@ fi
 
 xcodegen generate
 
+if ! command -v pod >/dev/null 2>&1; then
+  echo "CocoaPods غير موجود، جارٍ التثبيت عبر Homebrew..."
+  brew install cocoapods
+fi
+echo "==> تثبيت MobileVLCKit عبر CocoaPods"
+pod install
+
 rm -rf build
 mkdir -p build
 
 if ! xcodebuild \
-  -project Moalliq.xcodeproj \
+  -workspace Moalliq.xcworkspace \
   -scheme Moalliq \
   -configuration Release \
   -destination "generic/platform=iOS" \

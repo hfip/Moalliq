@@ -11,7 +11,7 @@ enum AppTab: Hashable {
     case settings
 }
 
-/// جذر واجهة «معلّق» 3.1.7: تطبيق IPTV مباريات بدوك سفلي من خمسة
+/// جذر واجهة «معلّق» 3.2.0: تطبيق IPTV مباريات بدوك سفلي من خمسة
 /// تبويبات، كل صفحة لغرضها، بدل الصفحة الواحدة المكدّسة سابقاً.
 /// كل الروابط والمصادر يدخلها المستخدم بنفسه؛ لا قنوات مدمجة.
 struct ContentView: View {
@@ -212,8 +212,14 @@ struct ContentView: View {
         .fullScreenCover(isPresented: $showFullScreenPlayer) {
             ZStack(alignment: .topLeading) {
                 Color.black.ignoresSafeArea()
-                FullScreenPlayerView(player: engine.videoPlayer)
-                    .ignoresSafeArea()
+                if engine.videoEngineKind == .vlc,
+                   let vlc = engine.vlcPlayer(for: .video, create: true) {
+                    VLCVideoSurfaceView(streamPlayer: vlc)
+                        .ignoresSafeArea()
+                } else {
+                    FullScreenPlayerView(player: engine.videoPlayer)
+                        .ignoresSafeArea()
+                }
                 Button {
                     showFullScreenPlayer = false
                 } label: {

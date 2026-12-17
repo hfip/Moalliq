@@ -367,7 +367,7 @@ extension MatchEngine {
                           tooLargeMessage: String) async throws -> Data {
         var request = URLRequest(url: url)
         request.timeoutInterval = timeout
-        request.setValue("Moalliq/3.1.7", forHTTPHeaderField: "User-Agent")
+        request.setValue("Moalliq/3.2.0", forHTTPHeaderField: "User-Agent")
         let (data, response) = try await URLSession.shared.data(for: request)
         if let http = response as? HTTPURLResponse {
             if http.statusCode == 401 || http.statusCode == 403 {
@@ -534,7 +534,10 @@ extension MatchEngine {
             setTargetOffsetValue(clamped)
             setOffsetSource(.automatic)
             ProblemLog.shared.log("مزامنة", "مزامنة تلقائية نجحت، إزاحة \(safeRoundedInt(clamped, limit: 120)) ثانية")
-            autoSyncMessage = "تمت المزامنة التلقائية: إزاحة \(safeRoundedInt(clamped, limit: 120)) ثانية بناء على توقيت البثين. اضبط يدوياً إن لزم."
+            let vlcNote = (videoEngineKind == .vlc || audioEngineKind == .vlc)
+                ? " مع محرك VLC النتيجة تقريبية لأن تأخير بدئه يختلف عن مشغّل آبل؛ الضبط اليدوي هو المرجع."
+                : ""
+            autoSyncMessage = "تمت المزامنة التلقائية: إزاحة \(safeRoundedInt(clamped, limit: 120)) ثانية بناء على توقيت البثين. اضبط يدوياً إن لزم.\(vlcNote)"
             resyncApplyingDelays()
         }
     }

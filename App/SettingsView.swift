@@ -417,7 +417,8 @@ extension ContentView {
             Text("٦ — أو من «مباريات اليوم»: حمّل دليل اشتراكك، افتح المباراة، واختر قناة الصورة وقناة الصوت من القنوات الناقلة بأرقامها.")
             Text("٧ — أثناء تشغيل الصورة من الاشتراك الأول اضغط «تبديل الصوت»: تظهر اشتراكاتك أولاً، اختر الاشتراك الثاني فتظهر قنواته، وابحث بالاسم أو رقم القناة ثم اضغط «صوت»؛ تُضاف القناة صوتاً فقط دون إيقاف الصورة.")
             Text("٨ — أو من «مصدر ملف خارجي من الجوال» في الإعدادات أو ورقة «تبديل الصوت» استورد ملف M3U من جهازك، فيحفظ التطبيق كل صوتياته تلقائياً في «صوتياتي المحفوظة» بعدّادها، أو الصق محتوى الملف إن تعذر المنتقي، أو الصق رابط ملف صوتيات. ابحث بالاسم أو الرقم واختر صوتاً للتعليق فقط. وإن احتاجت روابط ملفاتك توكناً، ضع توكنك الخاص في مربع التوكن هناك؛ يُحفظ في Keychain ويُطبَّق على روابط الصوتيات فقط، ولا تشاركه.")
-            Text("٩ — إن واجهت أي خطأ، افتح «سجل المشاكل» في الإعدادات وانسخ السجل وأرسله؛ هو منقّح بلا كلمات مرور أو توكنات أو روابط كاملة.")
+            Text("٩ — إن فشل صوت ملف مستورد أو قناة صورة في مشغّل آبل، بدّل محرك ذلك الطرف إلى VLC من إعدادات التشغيل؛ لكل طرف محركه المستقل.")
+            Text("١٠ — إن واجهت أي خطأ، افتح «سجل المشاكل» في الإعدادات وانسخ السجل وأرسله؛ هو منقّح بلا كلمات مرور أو توكنات أو روابط كاملة.")
         }
         .font(.footnote)
         .foregroundStyle(.secondary)
@@ -430,6 +431,38 @@ extension ContentView {
     var playbackSettingsCard: some View {
         VStack(alignment: .leading, spacing: 14) {
             sectionTitle("التشغيل")
+
+            VStack(alignment: .leading, spacing: 8) {
+                Text("محركا التشغيل")
+                    .font(.subheadline.bold())
+                    .foregroundStyle(.white)
+                Text("محرك مستقل للصورة وآخر للصوت. الافتراضي مشغّل آبل للاثنين. اختر VLC للصوت إن فشلت أصوات ملف مستورد في مشغّل آبل، وللصورة إن كانت القناة بصيغة لا يقرأها. صورة داخل صورة ومسارات الصوت الداخلية مع مشغّل آبل للصورة فقط.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Picker("محرك الصورة", selection: Binding(
+                    get: { engine.videoEngineKind },
+                    set: { engine.setEngineKind($0, for: .video) }
+                )) {
+                    ForEach(PlaybackEngineKind.allCases) { kind in
+                        Text(kind.title).tag(kind)
+                    }
+                }
+                .pickerStyle(.segmented)
+                Picker("محرك الصوت", selection: Binding(
+                    get: { engine.audioEngineKind },
+                    set: { engine.setEngineKind($0, for: .audio) }
+                )) {
+                    ForEach(PlaybackEngineKind.allCases) { kind in
+                        Text(kind.title).tag(kind)
+                    }
+                }
+                .pickerStyle(.segmented)
+                Text("تغيير المحرك أثناء التشغيل يعيد تحميل ذلك الطرف فقط. المزامنة اليدوية تعمل مع المحركين؛ المزامنة التلقائية بتوقيت البث تقريبية أكثر مع VLC لأن تأخير بدئه يختلف.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            .padding(10)
+            .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 12))
 
             Toggle(isOn: $engine.singleConnectionMode) {
                 VStack(alignment: .leading, spacing: 2) {
@@ -573,6 +606,9 @@ extension ContentView {
             Text("مشغّل مباريات يزامن قناة فيديو مباشرة مع صوت تعليق عربي منفصل: اختر المباراة من دليل اشتراكك أو قناتيك يدوياً، وزامن الصوت تلقائياً أو يدوياً، مع حماية اشتراك الاتصال الواحد.")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
+            Text("يستخدم التطبيق MobileVLCKit من VideoLAN بموجب رخصة LGPLv2.1 أو أحدث عند اختيار محرك VLC؛ مصدر المشروع متاح في مستودعه.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
             Text("هذا المشروع قيد التطوير؛ المزايا والواجهة قد تتغير، وبعض الخصائص لم تُختبر بعد على جميع المزوّدين والأجهزة. لا اشتراكات أو قنوات مدمجة في التطبيق، وكل المصادر منك.")
                 .font(.footnote)
                 .foregroundStyle(.orange)
@@ -586,7 +622,7 @@ extension ContentView {
         switch (version, build) {
         case let (version?, build?): return "\(version) (\(build))"
         case let (version?, nil): return version
-        default: return "3.1.7"
+        default: return "3.2.0"
         }
     }
 }

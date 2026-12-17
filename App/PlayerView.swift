@@ -10,12 +10,20 @@ extension ContentView {
                 RoundedRectangle(cornerRadius: 14)
                     .fill(Color.white.opacity(0.06))
                 if engine.hasVideo {
-                    VideoSurfaceView(player: engine.videoPlayer,
-                                     isActive: !showFullScreenPlayer) { layer in
-                        pictureInPicture.configure(layer: layer)
+                    if engine.videoEngineKind == .vlc,
+                       let vlc = engine.vlcPlayer(for: .video, create: true) {
+                        VLCVideoSurfaceView(streamPlayer: vlc,
+                                            isActive: !showFullScreenPlayer)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .clipShape(RoundedRectangle(cornerRadius: 14))
+                    } else {
+                        VideoSurfaceView(player: engine.videoPlayer,
+                                         isActive: !showFullScreenPlayer) { layer in
+                            pictureInPicture.configure(layer: layer)
+                        }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .clipShape(RoundedRectangle(cornerRadius: 14))
                     }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .clipShape(RoundedRectangle(cornerRadius: 14))
                     if !engine.videoHasPicture, engine.videoIsAudioOnly || engine.videoState == .loading || engine.isPlaying {
                         VStack(spacing: 8) {
                             if engine.videoIsAudioOnly {
@@ -46,7 +54,8 @@ extension ContentView {
                         Spacer()
                         HStack(spacing: 8) {
                             Spacer()
-                            if pictureInPicture.isPossible || pictureInPicture.isActive {
+                            if engine.videoEngineKind == .apple,
+                               pictureInPicture.isPossible || pictureInPicture.isActive {
                                 Button {
                                     pictureInPicture.toggle()
                                 } label: {
@@ -86,9 +95,9 @@ extension ContentView {
             .frame(height: 220)
 
             HStack(spacing: 8) {
-                stateChip(title: "الصورة من \(engine.selectionSourceName(kind: .video))",
+                stateChip(title: "الصورة \(engine.videoEngineKind.shortTitle) من \(engine.selectionSourceName(kind: .video))",
                           state: engine.videoState, name: engine.videoName)
-                stateChip(title: "الصوت من \(engine.selectionSourceName(kind: .audio))",
+                stateChip(title: "الصوت \(engine.audioEngineKind.shortTitle) من \(engine.selectionSourceName(kind: .audio))",
                           state: engine.audioState, name: engine.audioName)
             }
         }
@@ -135,8 +144,14 @@ extension ContentView {
                         .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.bordered)
-                .disabled(!engine.hasVideo
+                .disabled(!engine.hasVideo || engine.videoEngineKind == .vlc
                           || (!pictureInPicture.isPossible && !pictureInPicture.isActive))
+            }
+
+            if engine.videoEngineKind == .vlc {
+                Text("محرك الصورة VLC: صورة داخل صورة غير متاحة معه وتبقى لمشغّل آبل؛ الشاشة الكاملة تعمل.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
 
             Button {
