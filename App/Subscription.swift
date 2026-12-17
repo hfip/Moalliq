@@ -367,7 +367,7 @@ extension MatchEngine {
                           tooLargeMessage: String) async throws -> Data {
         var request = URLRequest(url: url)
         request.timeoutInterval = timeout
-        request.setValue("Moalliq/3.2.4", forHTTPHeaderField: "User-Agent")
+        request.setValue("Moalliq/3.2.5", forHTTPHeaderField: "User-Agent")
         let (data, response) = try await URLSession.shared.data(for: request)
         if let http = response as? HTTPURLResponse {
             if http.statusCode == 401 || http.statusCode == 403 {
@@ -418,7 +418,8 @@ extension MatchEngine {
         ProblemLog.shared.log("تبديل الصوت",
                               "اختيار قناة \(kind == .video ? "صورة" : "صوت") من مصدر \(source.kind.title)، مضيف \(ProblemLog.hostOnly(url))")
         if load(kind: kind, urlString: url, name: channel.name,
-                rememberLink: false, ref: ref, afterLoad: afterLoad) {
+                rememberLink: false, ref: ref,
+                autoplay: kind == .video, afterLoad: afterLoad) {
             rememberRecentChannel(channel)
             sourceMessage = kind == .video
                 ? "قناة الصورة: \(channel.name) (من \(source.name))"

@@ -43,9 +43,13 @@ final class VLCStreamPlayer: NSObject {
     private var pendingVolume: Double?
     var onReady: (() -> Void)?
     var onFailure: (() -> Void)?
+    /// أول إشارة buffering/opening، للسجل ورسالة المحاولة فقط.
+    var onBuffering: (() -> Void)?
     private(set) var isLoaded = false
     private var didReportReady = false
     private var didReportFailure = false
+    private var didReportBuffering = false
+    private var readinessTimer: Timer?
 
     var isPlaying: Bool {
         player?.isPlaying ?? false
@@ -74,6 +78,7 @@ final class VLCStreamPlayer: NSObject {
         stop()
         didReportReady = false
         didReportFailure = false
+        didReportBuffering = false
         let player = ensurePlayer()
         let media = VLCMedia(url: url)
         // خيارات محافظة لبث حي منخفض التأخير. لا نغيّر User-Agent:
@@ -91,6 +96,47 @@ final class VLCStreamPlayer: NSObject {
         media.addOptions(options)
         player.media = media
         isLoaded = true
+        startReadinessTimer()
+    }
+
+    /// بعض بثوث VLC تتقدم فعلياً قبل أن تصل حالة .playing إلى
+    /// المفوض، أو تبقى buffering رغم بدء الصوت. فحص دوري قصير
+    /// للتشغيل/الوقت يكشف الجاهزية أسرع وأدق من انتظار الحالة وحدها.
+    private func startReadinessTimer() {
+        readinessTimer?.invalidate()
+        readinessTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.checkReadinessProgress()
+            }
+        }
+    }
+
+    private func stopReadinessTimer() {
+        readinessTimer?.invalidate()
+        readinessTimer = nil
+    }
+
+    private func checkReadinessProgress() {
+        guard isLoaded, !didReportReady, !didReportFailure,
+              let player else { return }
+        let progressed = player.time.intValue > 0
+        if player.isPlaying || player.state == .playing || progressed {
+            reportReady()
+        }
+    }
+
+    private func reportReady() {
+        guard !didReportReady, !didReportFailure else { return }
+        didReportReady = true
+        stopReadinessTimer()
+        onReady?()
+    }
+
+    private func reportFailure() {
+        guard !didReportFailure else { return }
+        didReportFailure = true
+        stopReadinessTimer()
+        onFailure?()
     }
 
     func play() {
@@ -105,6 +151,7 @@ final class VLCStreamPlayer: NSObject {
 
     /// إيقاف كامل يغلق الاتصال عند المزوّد فوراً.
     func stop() {
+        stopReadinessTimer()
         if let player, isLoaded || player.media != nil {
             player.stop()
             player.media = nil
@@ -137,23 +184,20 @@ final class VLCStreamPlayer: NSObject {
         guard isLoaded, let player else { return }
         switch player.state {
         case .playing:
-            if !didReportReady {
-                didReportReady = true
-                onReady?()
+            reportReady()
+        case .buffering, .opening:
+            if !didReportBuffering {
+                didReportBuffering = true
+                onBuffering?()
             }
+            checkReadinessProgress()
         case .error:
-            if !didReportFailure {
-                didReportFailure = true
-                onFailure?()
-            }
+            reportFailure()
         case .ended:
             // بث حي ينتهي وحده = انقطاع
-            if !didReportFailure {
-                didReportFailure = true
-                onFailure?()
-            }
+            reportFailure()
         default:
-            break
+            checkReadinessProgress()
         }
     }
 }
@@ -162,6 +206,12 @@ extension VLCStreamPlayer: VLCMediaPlayerDelegate {
     nonisolated func mediaPlayerStateChanged(_ aNotification: Notification) {
         Task { @MainActor [weak self] in
             self?.handleStateChanged()
+        }
+    }
+
+    nonisolated func mediaPlayerTimeChanged(_ aNotification: Notification) {
+        Task { @MainActor [weak self] in
+            self?.checkReadinessProgress()
         }
     }
 }

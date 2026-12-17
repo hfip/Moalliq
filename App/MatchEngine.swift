@@ -62,6 +62,13 @@ final class MatchEngine: ObservableObject {
         let stream = VLCStreamPlayer()
         stream.onReady = { [weak self] in self?.handleVLCReady(kind: kind) }
         stream.onFailure = { [weak self] in self?.handleVLCFailure(kind: kind) }
+        stream.onBuffering = { [weak self] in
+            guard let self else { return }
+            ProblemLog.shared.log("تشغيل", "بدأ تخزين VLC المؤقت لطرف \(kind == .video ? "الصورة" : "الصوت")")
+            if (kind == .video ? self.videoState : self.audioState) == .loading {
+                self.setAttemptText("VLC يخزّن مؤقتاً…", kind: kind)
+            }
+        }
         return stream
     }
     /// تغيير محرك طرف من الإعدادات: يُحفظ ويعيد تحميل ذلك الطرف فقط.
@@ -247,6 +254,8 @@ final class MatchEngine: ObservableObject {
         var mimeType: String?
         /// صوت من ملف صوتيات مستورد: فشله قد يعني توكناً مرفوضاً.
         var isImportedAudio = false
+        /// عدد محاولات VLC لهذا التحميل؛ مهلة أولى تُعاد مرة واحدة.
+        var vlcAttempt = 0
     }
     private var videoContext: LoadContext?
     private var audioContext: LoadContext?
@@ -268,6 +277,9 @@ final class MatchEngine: ObservableObject {
 
     /// الإزاحة المحققة فعلياً الآن أثناء التشغيل.
     private var appliedOffset: Double = 0
+    /// مزامنة تبديل صوت تنتظر جاهزية الصوت الجديد؛ الصورة تستمر
+    /// أثناء التحميل ولا تُوقف إلا بعد الجاهزية لضبط إزاحة مقصود.
+    private var pendingAudioSwitchSync = false
     private var waitTask: Task<Void, Never>?
     private var waitingKind: StreamKind?
     private var waitStartedAt: Date?
@@ -516,13 +528,56 @@ final class MatchEngine: ObservableObject {
     /// دون إيقاف الصورة. الصوت الجديد يبدأ من الحافة الحية، فيُنتظر الفرق.
     func reapplyOffsetAfterAudioSwitch() {
         ProblemLog.shared.log("مزامنة", "إعادة مزامنة بعد تبديل الصوت، إزاحة مستهدفة \(safeRoundedInt(targetOffset, limit: 120)) ثانية")
-        guard isPlaying, hasVideo, hasAudio, !useInternalAudio else { return }
+        guard isPlaying, hasVideo, hasAudio, !useInternalAudio else {
+            pendingAudioSwitchSync = false
+            return
+        }
         settlePartialWait()
+        // إلغاء أي انتظار سابق يعيد تشغيل الطرف المنتظر فوراً؛
+        // الصورة لا تبقى موقوفة أثناء تحميل الصوت الجديد.
         cancelWait()
         appliedOffset = 0
+        if isPlaying, videoState == .ready {
+            playSide(.video)
+        }
+        guard audioState == .ready, videoState == .ready else {
+            pendingAudioSwitchSync = true
+            ProblemLog.shared.log("مزامنة", "تأجيل ضبط الإزاحة حتى جاهزية الصوت الجديد؛ الصورة مستمرة")
+            return
+        }
+        applyOffsetAfterAudioSwitchReady()
+    }
+
+    private func applyOffsetAfterAudioSwitchReady() {
+        guard isPlaying, hasVideo, hasAudio, !useInternalAudio,
+              audioState == .ready, videoState == .ready else {
+            pendingAudioSwitchSync = isPlaying && hasVideo && hasAudio && !useInternalAudio
+            return
+        }
+        pendingAudioSwitchSync = false
         let effective = targetOffset + Double(audioDelayMs - videoDelayMs) / 1000.0
         if effective != 0 {
             beginWait(delta: effective)
+        }
+    }
+
+    /// عند جاهزية الصوت الجديد تُطبق الإزاحة المعلقة فقط عندها،
+    /// فلا تُوقف الصورة طوال مدة تحميل الصوت أو مهلته.
+    private func audioBecameReady() {
+        if pendingAudioSwitchSync {
+            applyOffsetAfterAudioSwitchReady()
+        }
+    }
+
+    /// فشل الصوت لا يوقف الصورة: ألغِ انتظار الإزاحة وأعد تشغيلها
+    /// إن لم يكن إيقافها مقصوداً لضبط إزاحة آخر جارٍ.
+    private func audioFailedKeepPicturePlaying() {
+        pendingAudioSwitchSync = false
+        if waitingKind == .video {
+            cancelWait()
+        }
+        if isPlaying, hasVideo, videoState == .ready, waitingKind != .video {
+            playSide(.video)
         }
     }
     func setIsAutoSyncing(_ value: Bool) { isAutoSyncing = value }
@@ -776,6 +831,7 @@ final class MatchEngine: ObservableObject {
               rememberLink: Bool = true, ref: ChannelRef? = nil,
               connectionConfirmed: Bool = false, sourceLabel: String? = nil,
               preferExactURL: Bool = false, mimeType: String? = nil,
+              autoplay: Bool = false,
               afterLoad: (() -> Void)? = nil) -> Bool {
         let trimmed = urlString.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let url = URL(string: trimmed),
@@ -815,6 +871,7 @@ final class MatchEngine: ObservableObject {
                                        sourceLabel: sourceLabel,
                                        preferExactURL: preferExactURL,
                                        mimeType: mimeType,
+                                       autoplay: autoplay,
                                        afterLoad: afterLoad)
                     }
                     return false
@@ -860,7 +917,12 @@ final class MatchEngine: ObservableObject {
         ProblemLog.shared.log(
             "تشغيل",
             "تحميل \(kind == .video ? "الصورة" : "الصوت") بمحرك \(engineKind(for: kind).title) من مضيف \(ProblemLog.hostOnly(url))، بدائل الصيغة \(candidates.count)")
-        startAttempt(kind: kind)
+        if autoplay {
+            // اختيار قناة الصورة يعني تشغيلها مباشرة دون زر تشغيل.
+            isPlaying = true
+            ProblemLog.shared.log("تشغيل", "تشغيل تلقائي عند اختيار قناة الصورة")
+        }
+        startAttempt(kind: kind, forcePlay: autoplay)
         applyVolumes()
         afterLoad?()
         return true
@@ -937,7 +999,7 @@ final class MatchEngine: ObservableObject {
     /// User-Agent. لا تُحفظ أي بيانات اعتماد خارج الرابط نفسه وقت التشغيل.
     private func makeItem(url: URL, mimeType: String? = nil) -> AVPlayerItem {
         var options: [String: Any] = [
-            "AVURLAssetHTTPHeaderFieldsKey": ["User-Agent": "Moalliq/3.2.4"],
+            "AVURLAssetHTTPHeaderFieldsKey": ["User-Agent": "Moalliq/3.2.5"],
             AVURLAssetPreferPreciseDurationAndTimingKey: false
         ]
         // بث صوت بلا امتداد: تلميح نوع المحتوى المعلن عند الاستيراد
@@ -979,7 +1041,9 @@ final class MatchEngine: ObservableObject {
         if kind == .video { videoLoaded = true } else { audioLoaded = true }
         if engineKind(for: kind) == .vlc {
             // VLC يقرأ الرابط الأصلي الدقيق كما هو: لا بدائل امتداد.
-            setAttemptText(nil, kind: kind)
+            setAttemptText(context.vlcAttempt > 0
+                ? "محاولة VLC \(context.vlcAttempt + 1) من 2…"
+                : nil, kind: kind)
             guard (isPlaying || forcePlay), waitingKind != kind else {
                 // طرف منتظر للمزامنة: لا نفتح اتصاله ولا مهلته بعد؛
                 // عند انتهاء الانتظار يُحمَّل من الحافة الحية.
@@ -1012,7 +1076,9 @@ final class MatchEngine: ObservableObject {
     /// وانتقل للبديل التالي بدل التعليق الصامت.
     private func scheduleAttemptTimeout(kind: StreamKind, generation: Int) {
         let task = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: 15_000_000_000)
+            // بدء VLC على بث صوت خام قد يتجاوز 15 ثانية ثم يعمل؛
+            // 30 ثانية مهلة أطول معقولة دون إخفاء فشل حقيقي.
+            try? await Task.sleep(nanoseconds: 30_000_000_000)
             guard let self, !Task.isCancelled else { return }
             guard self.context(for: kind)?.generation == generation,
                   (kind == .video ? self.videoState : self.audioState) == .loading else { return }
@@ -1083,6 +1149,9 @@ final class MatchEngine: ObservableObject {
             "تشغيل",
             "فشل نهائي لطرف \(kind == .video ? "الصورة" : "الصوت") بعد \(context.candidates.count) محاولة: \(ProblemLog.errorCode(error))")
         closeStream(kind: kind, keepState: true)
+        if kind == .audio {
+            audioFailedKeepPicturePlaying()
+        }
         setAttemptText(nil, kind: kind)
         setState(.failed(failureText(for: kind, error: error, timedOut: timedOut,
                                      attempts: context.candidates.count,
@@ -1105,16 +1174,39 @@ final class MatchEngine: ObservableObject {
         if isPlaying, waitingKind != kind {
             playSide(kind)
         }
+        audioBecameReady()
     }
 
     private func handleVLCFailure(kind: StreamKind, timedOut: Bool = false) {
         guard engineKind(for: kind) == .vlc,
-              let context = context(for: kind) else { return }
+              var context = context(for: kind) else { return }
         cancelAttemptTimeout(kind: kind)
         ProblemLog.shared.log(
             "تشغيل",
-            "فشل طرف \(kind == .video ? "الصورة" : "الصوت") بمحرك VLC\(timedOut ? " بالمهلة" : "")")
+            "فشل طرف \(kind == .video ? "الصورة" : "الصوت") بمحرك VLC\(timedOut ? " بالمهلة" : "")، محاولة \(context.vlcAttempt + 1) من 2")
+        // مهلة أولى: إعادة تلقائية واحدة بعد إغلاق هذا الطرف فقط،
+        // فلا اتصالان ولا مساس بالطرف الآخر أو الصورة الشغالة.
+        if timedOut, context.vlcAttempt == 0, isPlaying {
+            context.vlcAttempt = 1
+            context.index = 0
+            setContext(context, kind: kind)
+            statusMessage = kind == .audio
+                ? "تأخر بدء صوت VLC؛ أعيد المحاولة مرة واحدة والصورة مستمرة…"
+                : "تأخر بدء صورة VLC؛ أعيد المحاولة مرة واحدة…"
+            ProblemLog.shared.log("تشغيل", "إعادة محاولة VLC تلقائية 2 من 2 لطرف \(kind == .video ? "الصورة" : "الصوت")")
+            startAttempt(kind: kind, forcePlay: true)
+            if kind == .audio, isPlaying, hasVideo,
+               videoState == .ready, waitingKind != .video {
+                // الصورة تستمر، ومزامنة التبديل المعلقة تبقى حتى
+                // جاهزية محاولة الصوت الثانية.
+                playSide(.video)
+            }
+            return
+        }
         closeStream(kind: kind, keepState: true)
+        if kind == .audio {
+            audioFailedKeepPicturePlaying()
+        }
         setAttemptText(nil, kind: kind)
         let subject = kind == .video ? "قناة الفيديو" : "صوت التعليق"
         let tokenHint = context.isImportedAudio
@@ -1395,6 +1487,7 @@ final class MatchEngine: ObservableObject {
                     if self.isPlaying, self.waitingKind != kind {
                         self.player(for: kind).play()
                     }
+                    self.audioBecameReady()
                 case .failed:
                     self.handleAttemptFailure(kind: kind, item: observedItem,
                                               error: observedItem.error, timedOut: false)

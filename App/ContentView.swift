@@ -11,7 +11,7 @@ enum AppTab: Hashable {
     case settings
 }
 
-/// جذر واجهة «معلّق» 3.2.4: تطبيق IPTV مباريات بدوك سفلي من خمسة
+/// جذر واجهة «معلّق» 3.2.5: تطبيق IPTV مباريات بدوك سفلي من خمسة
 /// تبويبات، كل صفحة لغرضها، بدل الصفحة الواحدة المكدّسة سابقاً.
 /// كل الروابط والمصادر يدخلها المستخدم بنفسه؛ لا قنوات مدمجة.
 struct ContentView: View {
@@ -302,7 +302,7 @@ struct ContentView: View {
 
     func loadFromField(kind: StreamKind) {
         let text = kind == .video ? videoURLText : audioURLText
-        engine.load(kind: kind, urlString: text)
+        engine.load(kind: kind, urlString: text, autoplay: kind == .video)
     }
 
     func pasteAndLoad(kind: StreamKind) {
@@ -313,7 +313,7 @@ struct ContentView: View {
             return
         }
         setField(text, kind: kind)
-        engine.load(kind: kind, urlString: text)
+        engine.load(kind: kind, urlString: text, autoplay: kind == .video)
     }
 }
 

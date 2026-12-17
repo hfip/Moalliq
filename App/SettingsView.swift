@@ -445,24 +445,20 @@ struct PlaybackSettingsCardView: View {
                 Text("محرك مستقل للصورة وآخر للصوت. الافتراضي مشغّل آبل للاثنين. اختر VLC للصوت إن فشلت أصوات ملف مستورد في مشغّل آبل، وللصورة إن كانت القناة بصيغة لا يقرأها. صورة داخل صورة ومسارات الصوت الداخلية مع مشغّل آبل للصورة فقط.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
-                Picker("محرك الصورة", selection: Binding(
-                    get: { engine.videoEngineKind },
-                    set: { engine.setEngineKind($0, for: .video) }
-                )) {
-                    ForEach(PlaybackEngineKind.allCases) { kind in
-                        Text(kind.title).tag(kind)
-                    }
-                }
-                .pickerStyle(.segmented)
-                Picker("محرك الصوت", selection: Binding(
-                    get: { engine.audioEngineKind },
-                    set: { engine.setEngineKind($0, for: .audio) }
-                )) {
-                    ForEach(PlaybackEngineKind.allCases) { kind in
-                        Text(kind.title).tag(kind)
-                    }
-                }
-                .pickerStyle(.segmented)
+                AnyView(EngineChoiceBoxView(
+                    title: "محرك الصورة",
+                    systemImage: "tv",
+                    selected: engine.videoEngineKind
+                ) { kind in
+                    engine.setEngineKind(kind, for: .video)
+                })
+                AnyView(EngineChoiceBoxView(
+                    title: "محرك الصوت",
+                    systemImage: "speaker.wave.2.fill",
+                    selected: engine.audioEngineKind
+                ) { kind in
+                    engine.setEngineKind(kind, for: .audio)
+                })
                 Text("تغيير المحرك أثناء التشغيل يعيد تحميل ذلك الطرف فقط. المزامنة اليدوية تعمل مع المحركين؛ المزامنة التلقائية بتوقيت البث تقريبية أكثر مع VLC لأن تأخير بدئه يختلف.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -541,6 +537,72 @@ struct PlaybackSettingsCardView: View {
         Text(title)
             .font(.headline)
             .foregroundStyle(.white)
+    }
+}
+
+/// خانة اختيار محرك واحدة: عنوان واضح وخياران كبيران، المختار
+/// مبرز بالتدرج وعلامة صح. بنية مستقلة حتى لا يعمق نوع الإعدادات.
+struct EngineChoiceBoxView: View {
+    let title: String
+    let systemImage: String
+    let selected: PlaybackEngineKind
+    let onSelect: (PlaybackEngineKind) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Label(title, systemImage: systemImage)
+                .font(.subheadline.bold())
+                .foregroundStyle(.white)
+            HStack(spacing: 10) {
+                ForEach(PlaybackEngineKind.allCases) { kind in
+                    AnyView(engineOption(kind))
+                }
+            }
+        }
+        .padding(12)
+        .background(Color.white.opacity(0.05),
+                    in: RoundedRectangle(cornerRadius: 14))
+        .overlay(
+            RoundedRectangle(cornerRadius: 14)
+                .stroke(Color.white.opacity(0.10), lineWidth: 1)
+        )
+    }
+
+    private func engineOption(_ kind: PlaybackEngineKind) -> some View {
+        let isSelected = kind == selected
+        return Button {
+            onSelect(kind)
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: isSelected
+                      ? "checkmark.circle.fill" : "circle")
+                Text(kind.title)
+                    .font(.subheadline.bold())
+                    .lineLimit(1)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 12)
+            .foregroundStyle(isSelected ? Color.white : Color.secondary)
+            .background {
+                if isSelected {
+                    RoundedRectangle(cornerRadius: 12)
+                        .fill(MoalliqTheme.accentGradient)
+                } else {
+                    RoundedRectangle(cornerRadius: 12)
+                        .fill(Color.white.opacity(0.06))
+                }
+            }
+            .overlay(
+                RoundedRectangle(cornerRadius: 12)
+                    .stroke(isSelected
+                            ? Color.white.opacity(0.35)
+                            : Color.white.opacity(0.10),
+                            lineWidth: 1)
+            )
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(title): \(kind.title)")
+        .accessibilityAddTraits(isSelected ? [.isSelected] : [])
     }
 }
 
@@ -637,7 +699,7 @@ extension ContentView {
         switch (version, build) {
         case let (version?, build?): return "\(version) (\(build))"
         case let (version?, nil): return version
-        default: return "3.2.4"
+        default: return "3.2.5"
         }
     }
 }

@@ -450,7 +450,7 @@ extension ContentView {
                     HStack(spacing: 8) {
                         Button {
                             setField(link, kind: kind)
-                            engine.load(kind: kind, urlString: link)
+                            engine.load(kind: kind, urlString: link, autoplay: kind == .video)
                             selectedTab = .player
                         } label: {
                             VStack(alignment: .leading, spacing: 2) {
