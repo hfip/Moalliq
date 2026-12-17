@@ -1,6 +1,6 @@
 import AVFoundation
-import Darwin
 import Foundation
+import MobileVLCKit
 import SwiftUI
 import UIKit
 
@@ -26,20 +26,19 @@ enum PlaybackEngineKind: String, CaseIterable, Identifiable {
     }
 }
 
-/// غلاف VLCMediaPlayer لطرف واحد، محمّل ديناميكياً بالكامل.
+/// غلاف VLCMediaPlayer لطرف واحد، مربوط مباشرة بـ MobileVLCKit
+/// تماماً كما في Klash المجرب على جهاز المستخدم وبنفس أداة توقيعه:
+/// الاستيراد المباشر يجعل الإطار مربوطاً بثنائي التطبيق ومضمّناً في
+/// الحزمة عبر CocoaPods، فتوقّعه أداة التوقيع مع بقية الأطر.
 ///
-/// لا استيراد ولا ربط مباشر بـ MobileVLCKit: ثنائي التطبيق لا يحمل
-/// أمر تحميل للإطار، فلا يلمسه dyld عند الإقلاع إطلاقاً ولا يستطيع
-/// أي خلل في توقيعه أو تحميله إسقاط التطبيق قبل ظهور الواجهة.
-/// يُفتح الإطار بـ dlopen فقط عند أول تشغيل فعلي لطرف اختار
-/// المستخدم محركه VLC، وأي فشل تحميل يتحول لرسالة فشل تشغيل
-/// عادية داخل التطبيق بدل كراش فوري. الإطار نفسه ما زال مضمّناً
-/// في الحزمة عبر CocoaPods كما في Klash المجرب.
+/// بناء كائن VLCMediaPlayer نفسه كسول: لا يُبنى عند إقلاع التطبيق
+/// ولا عند ظهور سطح الفيديو ولا عند ضبط الصوت، بل عند أول تحميل
+/// أو تشغيل فعلي لطرف اختار المستخدم محركه VLC فقط. القيم المعلّقة
+/// (سطح العرض ومستوى الصوت) تُحفظ وتُطبق لحظة إنشاء المشغّل.
 @MainActor
 final class VLCStreamPlayer: NSObject {
     /// كائن VLCMediaPlayer الحقيقي، يُبنى عند أول تحميل/تشغيل فقط.
-    private var player: NSObject?
-    private nonisolated(unsafe) var stateObserver: NSObjectProtocol?
+    private var player: VLCMediaPlayer?
     private weak var pendingDrawable: UIView?
     private var pendingVolume: Double?
     var onReady: (() -> Void)?
@@ -48,88 +47,26 @@ final class VLCStreamPlayer: NSObject {
     private var didReportReady = false
     private var didReportFailure = false
 
-    /// حالة تحميل الإطار مرة واحدة لكل عملية التطبيق.
-    private static var frameworkLoadAttempted = false
-    private static var frameworkLoaded = false
-
     var isPlaying: Bool {
-        (player?.value(forKey: "playing") as? NSNumber)?.boolValue ?? false
+        player?.isPlaying ?? false
     }
     var videoSize: CGSize {
-        (player?.value(forKey: "videoSize") as? NSValue)?.cgSizeValue ?? .zero
+        player?.videoSize ?? .zero
     }
 
-    // استدعاء Objective-C صريح النوع عبر objc_msgSend: perform بلا
-    // وسيط afterDelay يطابق perform(_:with:afterDelay:) فيعيد Void
-    // ويفشل التجميع، لذا لا نستخدم perform إطلاقاً في هذا الملف.
-    private typealias ObjCMessageWithObject =
-        @convention(c) (AnyObject, Selector, AnyObject?) -> Unmanaged<AnyObject>?
-    private typealias ObjCMessageNoArguments =
-        @convention(c) (AnyObject, Selector) -> Unmanaged<AnyObject>?
-
-    private static func sendMessage(to target: AnyObject, selector: Selector,
-                                    argument: AnyObject?) -> NSObject? {
-        guard let symbol = dlsym(UnsafeMutableRawPointer(bitPattern: -2),
-                                 "objc_msgSend") else { return nil }
-        let message = unsafeBitCast(symbol, to: ObjCMessageWithObject.self)
-        return message(target, selector, argument)?.takeUnretainedValue() as? NSObject
-    }
-
-    private static func sendMessage(to target: NSObject, selector: Selector) {
-        guard let symbol = dlsym(UnsafeMutableRawPointer(bitPattern: -2),
-                                 "objc_msgSend") else { return }
-        let message = unsafeBitCast(symbol, to: ObjCMessageNoArguments.self)
-        _ = message(target, selector)
-    }
-
-    /// فتح MobileVLCKit من داخل حزمة التطبيق عند الحاجة فقط.
-    /// يعيد false دون أي كراش إن غاب الإطار أو رفض النظام تحميله
-    /// (توقيع ناقص مثلاً)، فيُبلَّغ فشل التشغيل للمستخدم بدل السقوط.
-    private static func loadFrameworkIfNeeded() -> Bool {
-        if frameworkLoadAttempted { return frameworkLoaded }
-        frameworkLoadAttempted = true
-        guard let frameworksPath = Bundle.main.privateFrameworksPath else {
-            ProblemLog.shared.log("محركات", "تعذر تحميل VLC: لا مسار أطر في الحزمة")
-            return false
-        }
-        let path = frameworksPath + "/MobileVLCKit.framework/MobileVLCKit"
-        guard FileManager.default.fileExists(atPath: path) else {
-            ProblemLog.shared.log("محركات", "تعذر تحميل VLC: الإطار غير مضمّن في الحزمة")
-            return false
-        }
-        if dlopen(path, RTLD_NOW | RTLD_GLOBAL) != nil,
-           NSClassFromString("VLCMediaPlayer") != nil,
-           NSClassFromString("VLCMedia") != nil {
-            frameworkLoaded = true
-            ProblemLog.shared.log("محركات", "حُمّل إطار VLC ديناميكياً عند أول تشغيل")
-            return true
-        }
-        let reason = dlerror().map { String(cString: $0) } ?? "سبب غير معروف"
-        // سبب dlopen قد يحمل مسار الحزمة فقط؛ لا روابط ولا بيانات مستخدم.
-        ProblemLog.shared.log("محركات", "تعذر تحميل VLC ديناميكياً: \(reason)")
-        return false
-    }
-
-    /// بناء كائن المشغّل الحقيقي بعد تحميل الإطار، مرة واحدة.
-    private func ensurePlayer() -> NSObject? {
+    /// بناء كائن المشغّل الحقيقي مرة واحدة عند الحاجة الفعلية.
+    private func ensurePlayer() -> VLCMediaPlayer {
         if let player { return player }
-        guard Self.loadFrameworkIfNeeded(),
-              let playerClass = NSClassFromString("VLCMediaPlayer") as? NSObject.Type
-        else { return nil }
-        let created = playerClass.init()
+        let created = VLCMediaPlayer()
+        created.delegate = self
         player = created
-        stateObserver = NotificationCenter.default.addObserver(
-            forName: Notification.Name("VLCMediaPlayerStateChanged"),
-            object: created, queue: .main
-        ) { [weak self] _ in
-            Task { @MainActor [weak self] in self?.handleStateChanged() }
-        }
         if let pendingDrawable {
-            created.setValue(pendingDrawable, forKey: "drawable")
+            created.drawable = pendingDrawable
         }
         if let pendingVolume {
             applyVolume(pendingVolume, to: created)
         }
+        ProblemLog.shared.log("محركات", "بُني مشغّل VLC عند أول تشغيل فعلي")
         return created
     }
 
@@ -137,27 +74,8 @@ final class VLCStreamPlayer: NSObject {
         stop()
         didReportReady = false
         didReportFailure = false
-        guard let player = ensurePlayer(),
-              let mediaClass = NSClassFromString("VLCMedia") else {
-            isLoaded = false
-            if !didReportFailure {
-                didReportFailure = true
-                onFailure?()
-            }
-            return
-        }
-        // VLCMedia(url:) عبر المصنع الكلاسيكي دون ربط مباشر.
-        let media = Self.sendMessage(to: mediaClass as AnyObject,
-                                     selector: Selector("mediaWithURL:"),
-                                     argument: url as NSURL)
-        guard let media else {
-            isLoaded = false
-            if !didReportFailure {
-                didReportFailure = true
-                onFailure?()
-            }
-            return
-        }
+        let player = ensurePlayer()
+        let media = VLCMedia(url: url)
         // خيارات محافظة لبث حي منخفض التأخير. لا نغيّر User-Agent:
         // بعض خوادم الصوتيات تقبل هوية VLC وترفض غيرها بتحدي دخول.
         var options: [String: Any] = [
@@ -170,27 +88,26 @@ final class VLCStreamPlayer: NSObject {
         if !isVideo {
             options["no-video"] = true
         }
-        _ = Self.sendMessage(to: media, selector: Selector("addOptions:"),
-                             argument: options as NSDictionary)
-        player.setValue(media, forKey: "media")
+        media.addOptions(options)
+        player.media = media
         isLoaded = true
     }
 
     func play() {
-        guard isLoaded, let player = ensurePlayer() else { return }
+        guard isLoaded else { return }
         try? AVAudioSession.sharedInstance().setActive(true)
-        Self.sendMessage(to: player, selector: Selector("play"))
+        ensurePlayer().play()
     }
 
     func pause() {
-        if isPlaying, let player { Self.sendMessage(to: player, selector: Selector("pause")) }
+        if let player, player.isPlaying { player.pause() }
     }
 
     /// إيقاف كامل يغلق الاتصال عند المزوّد فوراً.
     func stop() {
-        if let player, isLoaded || player.value(forKey: "media") != nil {
-            Self.sendMessage(to: player, selector: Selector("stop"))
-            player.setValue(nil, forKey: "media")
+        if let player, isLoaded || player.media != nil {
+            player.stop()
+            player.media = nil
         }
         isLoaded = false
     }
@@ -203,38 +120,34 @@ final class VLCStreamPlayer: NSObject {
         }
     }
 
-    private func applyVolume(_ value: Double, to player: NSObject) {
-        guard let audio = player.value(forKey: "audio") as? NSObject else { return }
-        audio.setValue(NSNumber(value: Int32((value * 100).rounded())),
-                       forKey: "volume")
-        audio.setValue(NSNumber(value: value == 0), forKey: "muted")
+    private func applyVolume(_ value: Double, to player: VLCMediaPlayer) {
+        // مستوى صفر يعني كتماً فعلياً؛ لا حاجة لخاصية كتم منفصلة.
+        player.audio?.volume = Int32((value * 100).rounded())
     }
 
     func attach(to view: UIView?) {
         pendingDrawable = view
         // لا نبني المشغّل لمجرد ظهور السطح؛ الربط الفعلي عند التحميل.
-        if let player, (player.value(forKey: "drawable") as? UIView) !== view {
-            player.setValue(view, forKey: "drawable")
+        if let player, (player.drawable as? UIView) !== view {
+            player.drawable = view
         }
     }
 
-    /// VLCMediaPlayerState: stopped 0, opening 1, buffering 2,
-    /// ended 3, error 4, playing 5, paused 6, esAdded 7.
     private func handleStateChanged() {
         guard isLoaded, let player else { return }
-        let state = (player.value(forKey: "state") as? NSNumber)?.intValue ?? -1
-        switch state {
-        case 5: // playing
+        switch player.state {
+        case .playing:
             if !didReportReady {
                 didReportReady = true
                 onReady?()
             }
-        case 4: // error
+        case .error:
             if !didReportFailure {
                 didReportFailure = true
                 onFailure?()
             }
-        case 3: // ended: بث حي ينتهي وحده = انقطاع
+        case .ended:
+            // بث حي ينتهي وحده = انقطاع
             if !didReportFailure {
                 didReportFailure = true
                 onFailure?()
@@ -243,10 +156,12 @@ final class VLCStreamPlayer: NSObject {
             break
         }
     }
+}
 
-    deinit {
-        if let stateObserver {
-            NotificationCenter.default.removeObserver(stateObserver)
+extension VLCStreamPlayer: VLCMediaPlayerDelegate {
+    nonisolated func mediaPlayerStateChanged(_ aNotification: Notification) {
+        Task { @MainActor [weak self] in
+            self?.handleStateChanged()
         }
     }
 }

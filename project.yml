@@ -11,7 +11,7 @@ targets:
     platform: iOS
     deploymentTarget: "18.0"
     sources:
-      # Explicit source list for Moalliq 3.2.1 (matches only).
+      # Explicit source list for Moalliq 3.2.2 (matches only).
       - path: App/MoalliqApp.swift
       - path: App/ContentView.swift
       - path: App/Theme.swift
@@ -51,12 +51,11 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.moalliq.app
         PRODUCT_NAME: Moalliq
-        MARKETING_VERSION: "3.2.1"
-        CURRENT_PROJECT_VERSION: "17"
+        MARKETING_VERSION: "3.2.2"
+        CURRENT_PROJECT_VERSION: "18"
         SWIFT_VERSION: "5.10"
         TARGETED_DEVICE_FAMILY: "1"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
-        CODE_SIGN_STYLE: Manual
         CODE_SIGNING_ALLOWED: NO
         CODE_SIGNING_REQUIRED: NO
         CODE_SIGN_IDENTITY: ""

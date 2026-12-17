@@ -25,20 +25,6 @@ fi
 echo "==> تثبيت MobileVLCKit عبر CocoaPods"
 pod install
 
-# VLC يُحمَّل ديناميكياً بـ dlopen عند أول تشغيل فعلي فقط، فلا يجوز
-# أن يحمل ثنائي التطبيق أمر تحميل للإطار يلمسه dyld عند الإقلاع.
-# نحذف ربط الإطار من إعدادات CocoaPods ونبقي تضمينه في الحزمة
-# عبر مرحلة Embed Pods Frameworks كما هي.
-echo "==> فك الربط المباشر بـ MobileVLCKit (تضمين فقط، تحميل ديناميكي)"
-for xcconfig in "Pods/Target Support Files/Pods-Moalliq"/*.xcconfig; do
-  [ -f "$xcconfig" ] || continue
-  sed -i '' 's/-framework "MobileVLCKit"//g' "$xcconfig"
-done
-if grep -Rqs -- '-framework "MobileVLCKit"' "Pods/Target Support Files/Pods-Moalliq"/*.xcconfig; then
-  echo "error: MobileVLCKit ما زال مربوطاً مباشرة في إعدادات CocoaPods" >&2
-  exit 1
-fi
-
 rm -rf build
 mkdir -p build
 
@@ -64,18 +50,19 @@ if [ ! -d "$APP_PATH" ]; then
   exit 1
 fi
 
-# تحقق حاسم قبل التغليف: الإطار مضمّن، وثنائي التطبيق لا يربطه
-# مباشرة، فلا يلمسه dyld عند الإقلاع مهما كان حال توقيعه.
+# تحقق حاسم قبل التغليف كما في Klash المجرب: الإطار مضمّن في
+# الحزمة ومربوط مباشرة بثنائي التطبيق، فتوقّعه أداة توقيع
+# المستخدم مع بقية الأطر المرتبطة بدل تخطيه.
 if [ ! -f "$APP_PATH/Frameworks/MobileVLCKit.framework/MobileVLCKit" ]; then
   echo "error: MobileVLCKit.framework غير مضمّن في التطبيق" >&2
   exit 1
 fi
-if otool -L "$APP_PATH/Moalliq" | grep -q "MobileVLCKit"; then
-  echo "error: ثنائي التطبيق ما زال يربط MobileVLCKit مباشرة" >&2
+if ! otool -L "$APP_PATH/Moalliq" | grep -q "@rpath/MobileVLCKit.framework/MobileVLCKit"; then
+  echo "error: ثنائي التطبيق لا يربط MobileVLCKit مباشرة كما في Klash" >&2
   otool -L "$APP_PATH/Moalliq" >&2
   exit 1
 fi
-echo "==> تحقق: MobileVLCKit مضمّن وغير مربوط مباشرة (تحميل ديناميكي)"
+echo "==> تحقق: MobileVLCKit مضمّن ومربوط مباشرة كما في Klash"
 
 rm -rf build/Payload build/Moalliq.ipa
 mkdir -p build/Payload
