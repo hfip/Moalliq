@@ -117,7 +117,9 @@ final class PictureInPictureManager: NSObject, ObservableObject,
         self.layer = layer
         let controller = AVPictureInPictureController(playerLayer: layer)
         controller?.delegate = self
+#if os(iOS)
         controller?.canStartPictureInPictureAutomaticallyFromInline = true
+#endif
         self.controller = controller
         let possible = controller?.isPictureInPicturePossible ?? false
         if isPossible != possible {
@@ -174,8 +176,10 @@ struct FullScreenPlayerView: UIViewControllerRepresentable {
         let controller = AVPlayerViewController()
         controller.player = player
         controller.showsPlaybackControls = true
+#if os(iOS)
         controller.allowsPictureInPicturePlayback = true
         controller.canStartPictureInPictureAutomaticallyFromInline = true
+#endif
         controller.videoGravity = .resizeAspect
         controller.view.backgroundColor = .black
         return controller
@@ -196,6 +200,7 @@ struct FullScreenPlayerView: UIViewControllerRepresentable {
     }
 }
 
+#if os(iOS)
 /// طلب اتجاه أفقي للشاشة الكاملة وعمودي عند العودة، عبر مشهد النافذة.
 @MainActor
 func requestInterfaceOrientation(_ orientation: UIInterfaceOrientationMask) {
@@ -208,3 +213,4 @@ func requestInterfaceOrientation(_ orientation: UIInterfaceOrientationMask) {
     }
     scene.requestGeometryUpdate(.iOS(interfaceOrientations: orientation)) { _ in }
 }
+#endif

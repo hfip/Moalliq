@@ -161,7 +161,7 @@ final class ProblemLog: ObservableObject, @unchecked Sendable {
         var lines = [
             "سجل مشاكل معلّق Moalliq",
             "إصدار التطبيق: \(version) (\(build))",
-            "نظام iOS: \(UIDevice.current.systemVersion)",
+            "نظام \(UIDevice.current.systemName): \(UIDevice.current.systemVersion)",
             "طراز الجهاز: \(machine)",
             "عدد الأحداث: \(entries.count)",
             "---"
@@ -227,6 +227,7 @@ final class ProblemLog: ObservableObject, @unchecked Sendable {
 }
 
 
+#if os(iOS)
 /// ورقة مشاركة تُبنى عند ضغط زر المشاركة فقط، لا عند بناء الإعدادات
 /// أو إقلاع التطبيق كما كان ShareLink يقيّم نص السجل مبكراً.
 struct ProblemLogShareView: UIViewControllerRepresentable {
@@ -239,3 +240,4 @@ struct ProblemLogShareView: UIViewControllerRepresentable {
     func updateUIViewController(_ controller: UIActivityViewController,
                                 context: Context) {}
 }
+#endif

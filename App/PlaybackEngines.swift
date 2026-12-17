@@ -1,6 +1,10 @@
 import AVFoundation
 import Foundation
+#if os(tvOS)
+import TVVLCKit
+#else
 import MobileVLCKit
+#endif
 import SwiftUI
 import UIKit
 
