@@ -751,7 +751,7 @@ enum AudioLibraryImporter {
                                                parameter: tokenParameter)
         var request = URLRequest(url: fetchURL)
         request.timeoutInterval = 20
-        request.setValue("Moalliq/3.2.0", forHTTPHeaderField: "User-Agent")
+        request.setValue("Moalliq/3.2.1", forHTTPHeaderField: "User-Agent")
         request.setValue("application/vnd.apple.mpegurl, audio/*, text/plain, */*",
                          forHTTPHeaderField: "Accept")
 

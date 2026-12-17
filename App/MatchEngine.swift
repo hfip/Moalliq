@@ -937,7 +937,7 @@ final class MatchEngine: ObservableObject {
     /// User-Agent. لا تُحفظ أي بيانات اعتماد خارج الرابط نفسه وقت التشغيل.
     private func makeItem(url: URL, mimeType: String? = nil) -> AVPlayerItem {
         var options: [String: Any] = [
-            "AVURLAssetHTTPHeaderFieldsKey": ["User-Agent": "Moalliq/3.2.0"],
+            "AVURLAssetHTTPHeaderFieldsKey": ["User-Agent": "Moalliq/3.2.1"],
             AVURLAssetPreferPreciseDurationAndTimingKey: false
         ]
         // بث صوت بلا امتداد: تلميح نوع المحتوى المعلن عند الاستيراد
