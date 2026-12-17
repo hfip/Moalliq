@@ -59,6 +59,29 @@ final class VLCStreamPlayer: NSObject {
         (player?.value(forKey: "videoSize") as? NSValue)?.cgSizeValue ?? .zero
     }
 
+    // استدعاء Objective-C صريح النوع عبر objc_msgSend: perform بلا
+    // وسيط afterDelay يطابق perform(_:with:afterDelay:) فيعيد Void
+    // ويفشل التجميع، لذا لا نستخدم perform إطلاقاً في هذا الملف.
+    private typealias ObjCMessageWithObject =
+        @convention(c) (AnyObject, Selector, AnyObject?) -> Unmanaged<AnyObject>?
+    private typealias ObjCMessageNoArguments =
+        @convention(c) (AnyObject, Selector) -> Unmanaged<AnyObject>?
+
+    private static func sendMessage(to target: AnyObject, selector: Selector,
+                                    argument: AnyObject?) -> NSObject? {
+        guard let symbol = dlsym(UnsafeMutableRawPointer(bitPattern: -2),
+                                 "objc_msgSend") else { return nil }
+        let message = unsafeBitCast(symbol, to: ObjCMessageWithObject.self)
+        return message(target, selector, argument)?.takeUnretainedValue() as? NSObject
+    }
+
+    private static func sendMessage(to target: NSObject, selector: Selector) {
+        guard let symbol = dlsym(UnsafeMutableRawPointer(bitPattern: -2),
+                                 "objc_msgSend") else { return }
+        let message = unsafeBitCast(symbol, to: ObjCMessageNoArguments.self)
+        _ = message(target, selector)
+    }
+
     /// فتح MobileVLCKit من داخل حزمة التطبيق عند الحاجة فقط.
     /// يعيد false دون أي كراش إن غاب الإطار أو رفض النظام تحميله
     /// (توقيع ناقص مثلاً)، فيُبلَّغ فشل التشغيل للمستخدم بدل السقوط.
@@ -124,9 +147,9 @@ final class VLCStreamPlayer: NSObject {
             return
         }
         // VLCMedia(url:) عبر المصنع الكلاسيكي دون ربط مباشر.
-        let media = mediaClass
-            .perform(Selector(("mediaWithURL:")), with: url)?
-            .takeUnretainedValue() as? NSObject
+        let media = Self.sendMessage(to: mediaClass as AnyObject,
+                                     selector: Selector("mediaWithURL:"),
+                                     argument: url as NSURL)
         guard let media else {
             isLoaded = false
             if !didReportFailure {
@@ -147,7 +170,8 @@ final class VLCStreamPlayer: NSObject {
         if !isVideo {
             options["no-video"] = true
         }
-        media.perform(Selector(("addOptions:")), with: options as NSDictionary)
+        _ = Self.sendMessage(to: media, selector: Selector("addOptions:"),
+                             argument: options as NSDictionary)
         player.setValue(media, forKey: "media")
         isLoaded = true
     }
@@ -155,17 +179,17 @@ final class VLCStreamPlayer: NSObject {
     func play() {
         guard isLoaded, let player = ensurePlayer() else { return }
         try? AVAudioSession.sharedInstance().setActive(true)
-        player.perform(Selector(("play")))
+        Self.sendMessage(to: player, selector: Selector("play"))
     }
 
     func pause() {
-        if isPlaying { player?.perform(Selector(("pause"))) }
+        if isPlaying, let player { Self.sendMessage(to: player, selector: Selector("pause")) }
     }
 
     /// إيقاف كامل يغلق الاتصال عند المزوّد فوراً.
     func stop() {
         if let player, isLoaded || player.value(forKey: "media") != nil {
-            player.perform(Selector(("stop")))
+            Self.sendMessage(to: player, selector: Selector("stop"))
             player.setValue(nil, forKey: "media")
         }
         isLoaded = false
