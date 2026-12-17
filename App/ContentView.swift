@@ -11,7 +11,7 @@ enum AppTab: Hashable {
     case settings
 }
 
-/// جذر واجهة «معلّق» 3.2.3: تطبيق IPTV مباريات بدوك سفلي من خمسة
+/// جذر واجهة «معلّق» 3.2.4: تطبيق IPTV مباريات بدوك سفلي من خمسة
 /// تبويبات، كل صفحة لغرضها، بدل الصفحة الواحدة المكدّسة سابقاً.
 /// كل الروابط والمصادر يدخلها المستخدم بنفسه؛ لا قنوات مدمجة.
 struct ContentView: View {
@@ -103,62 +103,65 @@ struct ContentView: View {
 
     var body: some View {
         TabView(selection: $selectedTab) {
-            page(title: "المباريات",
-                 subtitle: "مباريات اليوم من دليل اشتراكك، وقنواتها الناقلة بأرقامها وأصواتها.") {
-                matchesCard
+            MatchesTabView {
+                AnyView(matchesCard)
             }
             .tabItem { Label("المباريات", systemImage: "sportscourt") }
             .tag(AppTab.matches)
 
-            page(title: "القنوات",
-                 subtitle: "ابحث في قنوات مصادرك واختر قناة الصورة وقناة الصوت.") {
-                channelsCard
+            ChannelsTabView {
+                AnyView(channelsCard)
             }
             .tabItem { Label("القنوات", systemImage: "tv") }
             .tag(AppTab.channels)
 
-            page(title: "المشغّل",
-                 subtitle: "الصورة والتعليق العربي متزامنين، مع تبديل صوت سريع.") {
-                if !engine.hasAnyStream {
-                    EmptyStateView(
-                        systemImage: "play.rectangle",
-                        title: "لا مباراة مختارة بعد",
-                        message: "اختر مباراة من تبويب المباريات أو قناتين من تبويب القنوات، أو الصق رابطين مباشرين بالأسفل.",
-                        actionTitle: "تصفح مباريات اليوم"
-                    ) {
-                        selectedTab = .matches
+            PlayerTabView {
+                AnyView(
+                    VStack(alignment: .leading, spacing: 16) {
+                        if !engine.hasAnyStream {
+                            EmptyStateView(
+                                systemImage: "play.rectangle",
+                                title: "لا مباراة مختارة بعد",
+                                message: "اختر مباراة من تبويب المباريات أو قناتين من تبويب القنوات، أو الصق رابطين مباشرين بالأسفل.",
+                                actionTitle: "تصفح مباريات اليوم"
+                            ) {
+                                selectedTab = .matches
+                            }
+                            .cardStyle()
+                        }
+                        erased(playerCard)
+                        erased(controlsCard)
+                        erased(originalAudioCard)
+                        erased(connectionCard)
+                        erased(syncCard)
+                        erased(streamCard(kind: .video))
+                        erased(streamCard(kind: .audio))
                     }
-                    .cardStyle()
-                }
-                playerCard
-                controlsCard
-                originalAudioCard
-                connectionCard
-                syncCard
-                streamCard(kind: .video)
-                streamCard(kind: .audio)
+                )
             }
             .tabItem { Label("المشغّل", systemImage: "play.rectangle.fill") }
             .badge(engine.isPlaying ? Text("مباشر") : nil)
             .tag(AppTab.player)
 
-            page(title: "المدمجة",
-                 subtitle: "قنواتك المدمجة المحفوظة: صورة وصوت وتأخير، بضغطة واحدة.") {
-                setupsCard
+            MergedTabView {
+                AnyView(setupsCard)
             }
             .tabItem { Label("المدمجة", systemImage: "rectangle.stack.fill") }
             .tag(AppTab.merged)
 
-            page(title: "الإعدادات",
-                 subtitle: "المصادر والاشتراكات والتشغيل والبيانات وحول التطبيق.") {
-                sourcesCard
-                audioFilesCard
-                problemLogCard
-                playbackSettingsCard
-                dataSettingsCard
-                aboutCard
-                howToCard
-                footerNote
+            SettingsTabView {
+                AnyView(
+                    VStack(alignment: .leading, spacing: 16) {
+                        erased(sourcesCard)
+                        erased(audioFilesCard)
+                        erased(problemLogCard)
+                        erased(PlaybackSettingsCardView(engine: engine))
+                        erased(dataSettingsCard)
+                        erased(aboutCard)
+                        erased(howToCard)
+                        erased(footerNote)
+                    }
+                )
             }
             .tabItem { Label("الإعدادات", systemImage: "gearshape.fill") }
             .tag(AppTab.settings)
@@ -182,56 +185,42 @@ struct ContentView: View {
             }
         }
         .sheet(isPresented: $showMergedEditor) {
-            mergedEditorSheet
+            AnyView(mergedEditorSheet)
         }
         .sheet(isPresented: $showMatchDetail) {
-            matchDetailSheet
+            AnyView(matchDetailSheet)
         }
         .sheet(isPresented: $showAudioSwitch) {
-            audioSwitchSheet
+            AnyView(audioSwitchSheet)
         }
         .background {
             // منتقي المستندات لا يُبنى إلا عند طلبه فعلياً؛ لا أثر له
             // في إقلاع التطبيق ولا في بناء الواجهة الأول.
             if showAudioFileImporter {
-                AudioDocumentPicker(
-                    isPresented: $showAudioFileImporter,
-                    onPick: { url in handleAudioDocumentPick(url) },
-                    onCancel: { handleAudioDocumentCancel() },
-                    onError: { message in handleAudioDocumentError(message) }
+                AnyView(
+                    AudioDocumentPicker(
+                        isPresented: $showAudioFileImporter,
+                        onPick: { url in handleAudioDocumentPick(url) },
+                        onCancel: { handleAudioDocumentCancel() },
+                        onError: { message in handleAudioDocumentError(message) }
+                    )
+                    .frame(width: 0, height: 0)
                 )
-                .frame(width: 0, height: 0)
             }
         }
         .sheet(isPresented: $showPasteAudioContent) {
-            pasteAudioContentSheet
+            AnyView(pasteAudioContentSheet)
         }
         .sheet(isPresented: $showSavedAudioVoices) {
-            savedAudioVoicesSheet
+            AnyView(savedAudioVoicesSheet)
         }
         .fullScreenCover(isPresented: $showFullScreenPlayer) {
-            ZStack(alignment: .topLeading) {
-                Color.black.ignoresSafeArea()
-                if engine.videoEngineKind == .vlc,
-                   let vlc = engine.vlcPlayer(for: .video, create: true) {
-                    VLCVideoSurfaceView(streamPlayer: vlc)
-                        .ignoresSafeArea()
-                } else {
-                    FullScreenPlayerView(player: engine.videoPlayer)
-                        .ignoresSafeArea()
-                }
-                Button {
-                    showFullScreenPlayer = false
-                } label: {
-                    Label("إغلاق", systemImage: "xmark.circle.fill")
-                        .font(.headline)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 8)
-                        .background(Color.black.opacity(0.55), in: Capsule())
-                        .foregroundStyle(.white)
-                }
-                .padding(16)
-            }
+            AnyView(
+                FullScreenPlayerContainerView(
+                    engine: engine,
+                    isPresented: $showFullScreenPlayer
+                )
+            )
             .environment(\.layoutDirection, .rightToLeft)
             .onAppear { requestInterfaceOrientation(.landscape) }
             .onDisappear { requestInterfaceOrientation(.portrait) }
@@ -290,31 +279,10 @@ struct ContentView: View {
         }
     }
 
-    /// غلاف صفحة موحّد: عنوان كبير، شرح قصير، خلفية الهوية، تمرير واحد لغرض الصفحة.
-    @ViewBuilder
-    func page<Content: View>(title: String, subtitle: String,
-                             @ViewBuilder content: () -> Content) -> some View {
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: 16) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(title)
-                        .font(.largeTitle.bold())
-                        .foregroundStyle(.white)
-                    Text(subtitle)
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                    Rectangle()
-                        .fill(MoalliqTheme.accentGradient)
-                        .frame(width: 56, height: 4)
-                        .clipShape(Capsule())
-                        .padding(.top, 4)
-                }
-                content()
-            }
-            .padding(16)
-            .padding(.bottom, 8)
-        }
-        .background(MoalliqTheme.pageBackground.ignoresSafeArea())
+    /// حد محو نوع بين البطاقات الثقيلة وصفحتها: يمنع تسلسل نوع كل
+    /// بطاقة في نوع عام متداخل واحد عند أول تخطيط للجذر.
+    func erased<Content: View>(_ content: Content) -> AnyView {
+        AnyView(content)
     }
 
     // MARK: - مساعدات مشتركة
@@ -348,3 +316,138 @@ struct ContentView: View {
         engine.load(kind: kind, urlString: text)
     }
 }
+
+/// غلاف صفحة غير عام: محتواه AnyView، فلا يدخل نوع محتوى أي
+/// تبويب في نوع غلافه أو نوع جذر التبويبات.
+struct TabPageView: View {
+    let title: String
+    let subtitle: String
+    let content: AnyView
+
+    var body: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 16) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(title)
+                        .font(.largeTitle.bold())
+                        .foregroundStyle(.white)
+                    Text(subtitle)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                    Rectangle()
+                        .fill(MoalliqTheme.accentGradient)
+                        .frame(width: 56, height: 4)
+                        .clipShape(Capsule())
+                        .padding(.top, 4)
+                }
+                content
+            }
+            .padding(16)
+            .padding(.bottom, 8)
+        }
+        .background(MoalliqTheme.pageBackground.ignoresSafeArea())
+    }
+}
+
+/// كل تبويب بنية View مستقلة حقيقية. إغلاق بناء المحتوى يُستدعى
+/// داخل جسم التبويب نفسه ويعيد AnyView، فلا تتسلسل أنواع بطاقات
+/// التبويبات الخمسة في نوع ContentView.body عند أول رسم.
+struct MatchesTabView: View {
+    let makeContent: () -> AnyView
+
+    var body: some View {
+        TabPageView(
+            title: "المباريات",
+            subtitle: "مباريات اليوم من دليل اشتراكك، وقنواتها الناقلة بأرقامها وأصواتها.",
+            content: makeContent()
+        )
+    }
+}
+
+struct ChannelsTabView: View {
+    let makeContent: () -> AnyView
+
+    var body: some View {
+        TabPageView(
+            title: "القنوات",
+            subtitle: "ابحث في قنوات مصادرك واختر قناة الصورة وقناة الصوت.",
+            content: makeContent()
+        )
+    }
+}
+
+struct PlayerTabView: View {
+    let makeContent: () -> AnyView
+
+    var body: some View {
+        TabPageView(
+            title: "المشغّل",
+            subtitle: "الصورة والتعليق العربي متزامنين، مع تبديل صوت سريع.",
+            content: makeContent()
+        )
+    }
+}
+
+struct MergedTabView: View {
+    let makeContent: () -> AnyView
+
+    var body: some View {
+        TabPageView(
+            title: "المدمجة",
+            subtitle: "قنواتك المدمجة المحفوظة: صورة وصوت وتأخير، بضغطة واحدة.",
+            content: makeContent()
+        )
+    }
+}
+
+struct SettingsTabView: View {
+    let makeContent: () -> AnyView
+
+    var body: some View {
+        TabPageView(
+            title: "الإعدادات",
+            subtitle: "المصادر والاشتراكات والتشغيل والبيانات وحول التطبيق.",
+            content: makeContent()
+        )
+    }
+}
+
+/// حاوية الشاشة الكاملة مستقلة عن جذر التبويبات، وشرط سطح
+/// VLC/آبل داخلها معزول بـ AnyView في كل فرع.
+struct FullScreenPlayerContainerView: View {
+    @ObservedObject var engine: MatchEngine
+    @Binding var isPresented: Bool
+
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            Color.black.ignoresSafeArea()
+            surface
+            Button {
+                isPresented = false
+            } label: {
+                Label("إغلاق", systemImage: "xmark.circle.fill")
+                    .font(.headline)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .background(Color.black.opacity(0.55), in: Capsule())
+                    .foregroundStyle(.white)
+            }
+            .padding(16)
+        }
+    }
+
+    private var surface: AnyView {
+        if engine.videoEngineKind == .vlc,
+           let vlc = engine.vlcPlayer(for: .video, create: true) {
+            return AnyView(
+                VLCVideoSurfaceView(streamPlayer: vlc)
+                    .ignoresSafeArea()
+            )
+        }
+        return AnyView(
+            FullScreenPlayerView(player: engine.videoPlayer)
+                .ignoresSafeArea()
+        )
+    }
+}
+

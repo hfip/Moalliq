@@ -424,11 +424,17 @@ extension ContentView {
         .foregroundStyle(.secondary)
         .cardStyle()
     }
+}
 
+/// بطاقة إعدادات التشغيل بنية مستقلة مرتبطة بالمحرك مباشرة،
+/// فلا يتسلسل نوع منتقيي المحركين وبقية عناصرها في نوع صفحة
+/// الإعدادات أو جذر التبويبات.
+struct PlaybackSettingsCardView: View {
+    @ObservedObject var engine: MatchEngine
 
     // MARK: - إعدادات التشغيل
 
-    var playbackSettingsCard: some View {
+    var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             sectionTitle("التشغيل")
 
@@ -530,6 +536,15 @@ extension ContentView {
         }
     }
 
+
+    private func sectionTitle(_ title: String) -> some View {
+        Text(title)
+            .font(.headline)
+            .foregroundStyle(.white)
+    }
+}
+
+extension ContentView {
     // MARK: - البيانات
 
     var dataSettingsCard: some View {
@@ -622,7 +637,7 @@ extension ContentView {
         switch (version, build) {
         case let (version?, build?): return "\(version) (\(build))"
         case let (version?, nil): return version
-        default: return "3.2.3"
+        default: return "3.2.4"
         }
     }
 }

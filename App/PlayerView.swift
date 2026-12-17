@@ -3,6 +3,41 @@ import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
 
+
+/// سطح الصورة المدمج بنية مستقلة: شرط VLC/آبل معزول هنا، وكل
+/// فرع AnyView، فلا يتسلسل نوعا السطحين في نوع بطاقة المشغّل.
+struct VideoSurfaceContainerView: View {
+    @ObservedObject var engine: MatchEngine
+    @Binding var isFullScreenPresented: Bool
+    @ObservedObject var pictureInPicture: PictureInPictureManager
+
+    var body: some View {
+        surface
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .clipShape(RoundedRectangle(cornerRadius: 14))
+    }
+
+    private var surface: AnyView {
+        if engine.videoEngineKind == .vlc,
+           let vlc = engine.vlcPlayer(for: .video, create: true) {
+            return AnyView(
+                VLCVideoSurfaceView(
+                    streamPlayer: vlc,
+                    isActive: !isFullScreenPresented
+                )
+            )
+        }
+        return AnyView(
+            VideoSurfaceView(
+                player: engine.videoPlayer,
+                isActive: !isFullScreenPresented
+            ) { layer in
+                pictureInPicture.configure(layer: layer)
+            }
+        )
+    }
+}
+
 extension ContentView {
     var playerCard: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -10,20 +45,11 @@ extension ContentView {
                 RoundedRectangle(cornerRadius: 14)
                     .fill(Color.white.opacity(0.06))
                 if engine.hasVideo {
-                    if engine.videoEngineKind == .vlc,
-                       let vlc = engine.vlcPlayer(for: .video, create: true) {
-                        VLCVideoSurfaceView(streamPlayer: vlc,
-                                            isActive: !showFullScreenPlayer)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                            .clipShape(RoundedRectangle(cornerRadius: 14))
-                    } else {
-                        VideoSurfaceView(player: engine.videoPlayer,
-                                         isActive: !showFullScreenPlayer) { layer in
-                            pictureInPicture.configure(layer: layer)
-                        }
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .clipShape(RoundedRectangle(cornerRadius: 14))
-                    }
+                    VideoSurfaceContainerView(
+                        engine: engine,
+                        isFullScreenPresented: $showFullScreenPlayer,
+                        pictureInPicture: pictureInPicture
+                    )
                     if !engine.videoHasPicture, engine.videoIsAudioOnly || engine.videoState == .loading || engine.isPlaying {
                         VStack(spacing: 8) {
                             if engine.videoIsAudioOnly {
@@ -563,14 +589,14 @@ extension ContentView {
                         .foregroundStyle(.secondary)
 
                     if let library = engine.audioLibrary(id: switchAudioLibraryId) {
-                        audioSwitchVoicesStep(library: library)
+                        erased(audioSwitchVoicesStep(library: library))
                     } else if let source = switchSelectedSource {
-                        audioSwitchChannelsStep(source: source)
+                        erased(audioSwitchChannelsStep(source: source))
                     } else {
-                        audioSwitchSubscriptionsStep
+                        erased(audioSwitchSubscriptionsStep)
                     }
 
-                    audioSwitchSecondaryOptions
+                    erased(audioSwitchSecondaryOptions)
 
                     Text(engine.connectionStatusText + " — " + engine.connectionStatusDetail)
                         .font(.caption)
