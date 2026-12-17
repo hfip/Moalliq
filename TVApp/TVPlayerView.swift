@@ -492,6 +492,7 @@ struct TVPlayerStatusCard: View {
     }
 }
 
+@MainActor
 func tvpStreamStatusRow(engine: MatchEngine, kind: StreamKind, title: String,
                         name: String, state: StreamState,
                         engineKind: PlaybackEngineKind) -> some View {

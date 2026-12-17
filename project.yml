@@ -11,8 +11,10 @@ targets:
     type: application
     platform: iOS
     deploymentTarget: "17.4"
+    entitlements:
+      path: App/Moalliq.entitlements
     sources:
-      # Explicit source list for Moalliq 3.3.0 (matches only).
+      # Explicit source list for Moalliq 3.3.1 (matches only).
       - path: App/MoalliqApp.swift
       - path: App/ContentView.swift
       - path: App/Theme.swift
@@ -31,6 +33,7 @@ targets:
       - path: App/ProblemLog.swift
       - path: App/DocumentPicker.swift
       - path: App/PlaybackEngines.swift
+      - path: App/CloudSync.swift
       - path: Assets.xcassets
     info:
       path: Info.plist
@@ -52,8 +55,8 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.moalliq.app
         PRODUCT_NAME: Moalliq
-        MARKETING_VERSION: "3.3.0"
-        CURRENT_PROJECT_VERSION: "21"
+        MARKETING_VERSION: "3.3.1"
+        CURRENT_PROJECT_VERSION: "22"
         SWIFT_VERSION: "5.10"
         TARGETED_DEVICE_FAMILY: "1"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
@@ -66,6 +69,8 @@ targets:
     type: application
     platform: tvOS
     deploymentTarget: "17.4"
+    entitlements:
+      path: TVApp/MoalliqTV.entitlements
     sources:
       - path: TVApp/MoalliqTVApp.swift
       - path: TVApp/TVContentView.swift
@@ -85,6 +90,7 @@ targets:
       - path: App/AudioLibrary.swift
       - path: App/ProblemLog.swift
       - path: App/PlaybackEngines.swift
+      - path: App/CloudSync.swift
       - path: TVAssets.xcassets
     info:
       path: InfoTV.plist
@@ -101,8 +107,8 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.moalliq.app
         PRODUCT_NAME: MoalliqTV
-        MARKETING_VERSION: "3.3.0"
-        CURRENT_PROJECT_VERSION: "21"
+        MARKETING_VERSION: "3.3.1"
+        CURRENT_PROJECT_VERSION: "22"
         SWIFT_VERSION: "5.10"
         TARGETED_DEVICE_FAMILY: "3"
         ASSETCATALOG_COMPILER_APPICON_NAME: "App Icon & Top Shelf Image"

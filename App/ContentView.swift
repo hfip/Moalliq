@@ -11,7 +11,7 @@ enum AppTab: Hashable {
     case settings
 }
 
-/// جذر واجهة «معلّق» 3.3.0: تطبيق IPTV مباريات بدوك سفلي من خمسة
+/// جذر واجهة «معلّق» 3.3.1: تطبيق IPTV مباريات بدوك سفلي من خمسة
 /// تبويبات، كل صفحة لغرضها، بدل الصفحة الواحدة المكدّسة سابقاً.
 /// كل الروابط والمصادر يدخلها المستخدم بنفسه؛ لا قنوات مدمجة.
 struct ContentView: View {
@@ -156,6 +156,7 @@ struct ContentView: View {
                         erased(audioFilesCard)
                         erased(problemLogCard)
                         erased(PlaybackSettingsCardView(engine: engine))
+                        erased(CloudSyncSettingsCardView(engine: engine))
                         erased(dataSettingsCard)
                         erased(aboutCard)
                         erased(howToCard)

@@ -43,6 +43,23 @@ decode_tv_icon "top-shelf.png.b64" \
 decode_tv_icon "top-shelf-wide.png.b64" \
   "$TV_BRAND/Top Shelf Image Wide.imageset/top-shelf-wide.png"
 
+# لا تدع actool يكتشف طبقة فارغة متأخراً: كل PNG مذكور في
+# Contents.json يجب أن يوجد بعد فك b64 وأن يكون غير فارغ.
+for tv_png in \
+  "$TV_BRAND/App Icon.imagestack/Back.imagestacklayer/Content.imageset/back.png" \
+  "$TV_BRAND/App Icon.imagestack/Back.imagestacklayer/Content.imageset/back@2x.png" \
+  "$TV_BRAND/App Icon.imagestack/Front.imagestacklayer/Content.imageset/front.png" \
+  "$TV_BRAND/App Icon.imagestack/Front.imagestacklayer/Content.imageset/front@2x.png" \
+  "$TV_BRAND/App Icon - App Store.imagestack/Back.imagestacklayer/Content.imageset/back.png" \
+  "$TV_BRAND/App Icon - App Store.imagestack/Front.imagestacklayer/Content.imageset/front.png" \
+  "$TV_BRAND/Top Shelf Image.imageset/top-shelf.png" \
+  "$TV_BRAND/Top Shelf Image Wide.imageset/top-shelf-wide.png"; do
+  if [ ! -s "$tv_png" ]; then
+    echo "error: ملف أيقونة Apple TV مفقود أو فارغ: $tv_png" >&2
+    exit 1
+  fi
+done
+
 xcodegen generate
 
 if ! command -v pod >/dev/null 2>&1; then

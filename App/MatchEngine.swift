@@ -94,6 +94,7 @@ final class MatchEngine: ObservableObject {
             if isPlaying, waitingKind != kind { playSide(kind) }
         }
         applyVolumes()
+        cloudSyncLocalChanged()
     }
     func playSide(_ kind: StreamKind) {
         if engineKind(for: kind) == .vlc {
@@ -133,6 +134,7 @@ final class MatchEngine: ObservableObject {
         didSet {
             defaults.set(isOriginalMuted, forKey: Keys.originalMuted)
             applyVolumes()
+            cloudSyncLocalChanged()
         }
     }
     /// آخر مستوى غير صفري لاستعادته عند إلغاء الكتم.
@@ -161,6 +163,7 @@ final class MatchEngine: ObservableObject {
     @Published var autoRecheckEnabled = false {
         didSet {
             defaults.set(autoRecheckEnabled, forKey: Keys.autoRecheck)
+            cloudSyncLocalChanged()
             if autoRecheckEnabled { startAutoRecheck() } else { stopAutoRecheck() }
         }
     }
@@ -201,7 +204,7 @@ final class MatchEngine: ObservableObject {
     @Published private(set) var selectedInternalAudioTrackId: Int?
     @Published private(set) var useInternalAudio = false
     @Published var singleConnectionMode = true {
-        didSet { defaults.set(singleConnectionMode, forKey: Keys.singleConnection) }
+        didSet { defaults.set(singleConnectionMode, forKey: Keys.singleConnection); cloudSyncLocalChanged() }
     }
     @Published var connectionWarning: ConnectionWarning?
     @Published var connectionMessage: String?
@@ -211,7 +214,7 @@ final class MatchEngine: ObservableObject {
     @Published private(set) var isLoadingMatches = false
     @Published var matchesMessage: String?
     @Published var showAllProgrammes = false {
-        didSet { defaults.set(showAllProgrammes, forKey: Keys.showAllProgrammes) }
+        didSet { defaults.set(showAllProgrammes, forKey: Keys.showAllProgrammes); cloudSyncLocalChanged() }
     }
     @Published private(set) var matchesSourceId: UUID?
     /// المباراة المفتوحة حالياً، لتبديل الصوت السريع أثناء المشاهدة.
@@ -234,6 +237,24 @@ final class MatchEngine: ObservableObject {
     @Published private(set) var hasAudioToken = false
     /// اسم معامل التوكن في روابط الصوتيات، افتراضياً token.
     @Published private(set) var audioTokenParameterName = "token"
+
+    /// مزامنة iCloud بين آيفون وApple TV (انظر CloudSync.swift).
+    @Published var cloudSyncEnabled = true {
+        didSet {
+            if cloudSyncReady, !applyingCloudSnapshot {
+                handleCloudSyncToggle()
+            }
+        }
+    }
+    @Published private(set) var cloudSyncStatus = "مزامنة iCloud لم تبدأ بعد."
+    @Published private(set) var cloudLastSyncAt: Date?
+    @Published private(set) var isCloudSyncing = false
+    var cloudSyncReady = false
+    var applyingCloudSnapshot = false
+    var cloudSyncTask: Task<Void, Never>?
+    var cloudObserverToken: NSObjectProtocol?
+    private(set) var cloudTombstones: [String: Date] = [:]
+    private(set) var cloudLocalUpdatedAt: Date?
 
     @Published private(set) var recentVideoLinks: [String] = []
     @Published private(set) var recentAudioLinks: [String] = []
@@ -347,6 +368,8 @@ final class MatchEngine: ObservableObject {
             let existingIds = Set(self.audioLibraries.map { $0.id })
             self.audioLibraries += loaded.filter { !existingIds.contains($0.id) }
             self.hasAudioToken = AudioTokenStore.load() != nil
+            self.cloudSyncReady = true
+            self.startCloudSyncIfEnabled()
         }
     }
 
@@ -402,6 +425,22 @@ final class MatchEngine: ObservableObject {
             rawValue: defaults.string(forKey: Keys.videoEngine) ?? "") ?? .apple
         audioEngineKind = PlaybackEngineKind(
             rawValue: defaults.string(forKey: Keys.audioEngine) ?? "") ?? .apple
+        cloudSyncEnabled = defaults.object(forKey: "moalliq.cloudSyncEnabled") == nil
+            ? true
+            : defaults.bool(forKey: "moalliq.cloudSyncEnabled")
+        if defaults.object(forKey: "moalliq.cloudLastSyncAt") != nil {
+            cloudLastSyncAt = Date(timeIntervalSince1970:
+                defaults.double(forKey: "moalliq.cloudLastSyncAt"))
+        }
+        if defaults.object(forKey: "moalliq.cloudLocalUpdatedAt") != nil {
+            cloudLocalUpdatedAt = Date(timeIntervalSince1970:
+                defaults.double(forKey: "moalliq.cloudLocalUpdatedAt"))
+        }
+        if let data = defaults.data(forKey: "moalliq.cloudTombstones"),
+           data.count <= 200_000,
+           let decoded = try? JSONDecoder().decode([String: Date].self, from: data) {
+            cloudTombstones = decoded
+        }
         if let savedParameter = defaults.string(
             forKey: "moalliq.audioTokenParameterName"),
            !savedParameter.isEmpty, savedParameter.count <= 64 {
@@ -478,6 +517,7 @@ final class MatchEngine: ObservableObject {
             defaultAudioSourceId = sourceId
             defaults.set(sourceId?.uuidString, forKey: Keys.defaultAudioSource)
         }
+        cloudSyncLocalChanged()
     }
     /// دور المصدر كما يظهر للمستخدم في الإعدادات والقوائم.
     func sourceRoleText(_ source: IPTVSource) -> String? {
@@ -523,6 +563,25 @@ final class MatchEngine: ObservableObject {
     func setHasAudioToken(_ value: Bool) { hasAudioToken = value }
     func setAudioTokenParameterNameValue(_ value: String) { audioTokenParameterName = value }
     func setOffsetSource(_ value: OffsetSource) { offsetSource = value }
+    func setCloudSyncStatus(_ value: String) { cloudSyncStatus = value }
+    func setCloudLastSyncAt(_ value: Date?) { cloudLastSyncAt = value }
+    func setIsCloudSyncing(_ value: Bool) { isCloudSyncing = value }
+    func setCloudTombstones(_ value: [String: Date]) { cloudTombstones = value }
+    func setCloudLocalUpdatedAt(_ value: Date?) { cloudLocalUpdatedAt = value }
+    func setLastOriginalVolume(_ value: Double) { lastOriginalVolume = value }
+    func setOriginalMutedFromCloud(_ value: Bool) { isOriginalMuted = value }
+    /// تطبيق محرك من لقطة iCloud دون إعادة تحميل بث جارٍ؛ يسري
+    /// على التحميل التالي حتى لا تنقطع المشاهدة بسبب مزامنة.
+    func setEngineKindFromCloud(_ raw: String, kind: StreamKind) {
+        guard let engine = PlaybackEngineKind(rawValue: raw) else { return }
+        if kind == .video {
+            videoEngineKind = engine
+            defaults.set(engine.rawValue, forKey: Keys.videoEngine)
+        } else {
+            audioEngineKind = engine
+            defaults.set(engine.rawValue, forKey: Keys.audioEngine)
+        }
+    }
 
     /// بعد تبديل الصوت أثناء المشاهدة: إعادة تطبيق الإزاحة على الصوت الجديد
     /// دون إيقاف الصورة. الصوت الجديد يبدأ من الحافة الحية، فيُنتظر الفرق.
@@ -602,6 +661,9 @@ final class MatchEngine: ObservableObject {
         for token in notificationTokens {
             NotificationCenter.default.removeObserver(token)
         }
+        if let cloudObserverToken {
+            NotificationCenter.default.removeObserver(cloudObserverToken)
+        }
     }
 
     var hasVideo: Bool { videoURL != nil }
@@ -621,12 +683,14 @@ final class MatchEngine: ObservableObject {
 
     /// حفظ مستويي الصوت بعد استقرار المنزلق، لا مع كل خطوة سحب.
     private func scheduleVolumePersist() {
+        guard !applyingCloudSnapshot else { return }
         volumePersistTask?.cancel()
         volumePersistTask = Task { [weak self] in
             try? await Task.sleep(nanoseconds: 400_000_000)
             guard let self, !Task.isCancelled else { return }
             self.defaults.set(self.originalVolume, forKey: Keys.originalVolume)
             self.defaults.set(self.commentaryVolume, forKey: Keys.commentaryVolume)
+            self.cloudSyncLocalChanged()
         }
     }
 
@@ -999,7 +1063,7 @@ final class MatchEngine: ObservableObject {
     /// User-Agent. لا تُحفظ أي بيانات اعتماد خارج الرابط نفسه وقت التشغيل.
     private func makeItem(url: URL, mimeType: String? = nil) -> AVPlayerItem {
         var options: [String: Any] = [
-            "AVURLAssetHTTPHeaderFieldsKey": ["User-Agent": "Moalliq/3.3.0"],
+            "AVURLAssetHTTPHeaderFieldsKey": ["User-Agent": "Moalliq/3.3.1"],
             AVURLAssetPreferPreciseDurationAndTimingKey: false
         ]
         // بث صوت بلا امتداد: تلميح نوع المحتوى المعلن عند الاستيراد
@@ -1939,16 +2003,27 @@ final class MatchEngine: ObservableObject {
 
     /// مسح القنوات المفضلة والحديثة (من إعدادات البيانات).
     func clearFavoritesAndRecents() {
+        for item in favoriteChannels {
+            recordCloudTombstone("favorite:\(item.id)")
+        }
+        for item in recentChannels {
+            recordCloudTombstone("recent:\(item.id)")
+        }
         setFavoriteChannels([])
         setRecentChannels([])
         defaults.removeObject(forKey: Keys.favorites)
         defaults.removeObject(forKey: Keys.recentChannels)
+        cloudSyncLocalChanged()
     }
 
     /// حذف كل القنوات المدمجة المحفوظة (من إعدادات البيانات).
     func deleteAllSetups() {
+        for setup in setups {
+            recordCloudTombstone("setup:\(setup.id.uuidString)")
+        }
         setups = []
         defaults.removeObject(forKey: Keys.setups)
+        cloudSyncLocalChanged()
     }
 
     // MARK: - إعدادات المباريات المحفوظة
@@ -2004,6 +2079,7 @@ final class MatchEngine: ObservableObject {
     }
 
     func deleteSetup(_ setup: MatchSetup) {
+        recordCloudTombstone("setup:\(setup.id.uuidString)")
         setups.removeAll { $0.id == setup.id }
         persistSetups()
     }
@@ -2056,5 +2132,6 @@ final class MatchEngine: ObservableObject {
         if let data = try? JSONEncoder().encode(setups) {
             defaults.set(data, forKey: Keys.setups)
         }
+        cloudSyncLocalChanged()
     }
 }

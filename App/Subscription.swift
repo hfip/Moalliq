@@ -15,7 +15,11 @@ enum KeychainStore {
             kSecAttrService as String: service,
             kSecAttrAccount as String: account,
             kSecValueData as String: data,
-            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlock
+            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlock,
+            // iCloud Keychain فقط: لا يمر السر بـ KVS/CloudKit أبداً.
+            kSecAttrSynchronizable as String: UserDefaults.standard
+                .object(forKey: "moalliq.cloudSyncEnabled") == nil
+                || UserDefaults.standard.bool(forKey: "moalliq.cloudSyncEnabled")
         ]
         SecItemAdd(query as CFDictionary, nil)
     }
@@ -25,6 +29,7 @@ enum KeychainStore {
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
             kSecAttrAccount as String: sourceId.uuidString,
+            kSecAttrSynchronizable as String: kSecAttrSynchronizableAny,
             kSecReturnData as String: true,
             kSecMatchLimit as String: kSecMatchLimitOne
         ]
@@ -41,7 +46,8 @@ enum KeychainStore {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
-            kSecAttrAccount as String: sourceId.uuidString
+            kSecAttrAccount as String: sourceId.uuidString,
+            kSecAttrSynchronizable as String: kSecAttrSynchronizableAny
         ]
         SecItemDelete(query as CFDictionary)
     }
@@ -95,6 +101,7 @@ extension MatchEngine {
                 kind: .m3u, playlistURL: url
             )
         }
+        clearCloudTombstone("source:\(source.id.uuidString)")
         var updated = sources
         updated.append(source)
         setSources(updated)
@@ -119,6 +126,7 @@ extension MatchEngine {
     }
 
     func deleteSource(_ source: IPTVSource) {
+        recordCloudTombstone("source:\(source.id.uuidString)")
         if selectedVideoRef?.sourceId == source.id { closeStream(kind: .video) }
         if selectedAudioRef?.sourceId == source.id { closeStream(kind: .audio) }
         setSources(sources.filter { $0.id != source.id })
@@ -139,18 +147,21 @@ extension MatchEngine {
         if let data = try? JSONEncoder().encode(sources) {
             userDefaults.set(data, forKey: sourcesDefaultsKey)
         }
+        cloudSyncLocalChanged()
     }
 
     private func persistFavorites() {
         if let data = try? JSONEncoder().encode(favoriteChannels) {
             userDefaults.set(data, forKey: favoritesDefaultsKey)
         }
+        cloudSyncLocalChanged()
     }
 
     private func persistRecentChannels() {
         if let data = try? JSONEncoder().encode(recentChannels) {
             userDefaults.set(data, forKey: recentChannelsDefaultsKey)
         }
+        cloudSyncLocalChanged()
     }
 
     func channelCount(for source: IPTVSource) -> Int? {
@@ -367,7 +378,7 @@ extension MatchEngine {
                           tooLargeMessage: String) async throws -> Data {
         var request = URLRequest(url: url)
         request.timeoutInterval = timeout
-        request.setValue("Moalliq/3.3.0", forHTTPHeaderField: "User-Agent")
+        request.setValue("Moalliq/3.3.1", forHTTPHeaderField: "User-Agent")
         let (data, response) = try await URLSession.shared.data(for: request)
         if let http = response as? HTTPURLResponse {
             if http.statusCode == 401 || http.statusCode == 403 {
@@ -463,10 +474,14 @@ extension MatchEngine {
 
     func toggleFavorite(_ channel: SourceChannel) {
         if isFavorite(channel) {
+            recordCloudTombstone(
+                "favorite:\(channel.sourceId.uuidString)|\(channel.key)")
             setFavoriteChannels(favoriteChannels.filter {
                 !($0.sourceId == channel.sourceId && $0.channelKey == channel.key)
             })
         } else {
+            clearCloudTombstone(
+                "favorite:\(channel.sourceId.uuidString)|\(channel.key)")
             var updated = favoriteChannels
             updated.insert(SavedChannel(sourceId: channel.sourceId, channelKey: channel.key,
                                         name: channel.name, group: channel.group), at: 0)
@@ -476,6 +491,8 @@ extension MatchEngine {
     }
 
     private func rememberRecentChannel(_ channel: SourceChannel) {
+        clearCloudTombstone(
+            "recent:\(channel.sourceId.uuidString)|\(channel.key)")
         var updated = recentChannels.filter {
             !($0.sourceId == channel.sourceId && $0.channelKey == channel.key)
         }

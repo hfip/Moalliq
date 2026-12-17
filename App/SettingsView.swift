@@ -612,7 +612,7 @@ extension ContentView {
     var dataSettingsCard: some View {
         VStack(alignment: .leading, spacing: 12) {
             sectionTitle("البيانات")
-            Text("كل بياناتك محلية على هذا الجهاز، وكلمات مرور الاشتراكات في Keychain فقط.")
+            Text("بياناتك على هذا الجهاز وتُزامَن عبر iCloud إن فعّلتها، وكلمات مرور الاشتراكات في Keychain فقط.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
 
@@ -699,7 +699,7 @@ extension ContentView {
         switch (version, build) {
         case let (version?, build?): return "\(version) (\(build))"
         case let (version?, nil): return version
-        default: return "3.3.0"
+        default: return "3.3.1"
         }
     }
 }
@@ -789,3 +789,45 @@ struct ProblemLogShareItem: Identifiable {
     var text: String
 }
 
+
+/// بطاقة مزامنة iCloud بنية مستقلة مغلفة بـ AnyView في الجذر.
+struct CloudSyncSettingsCardView: View {
+    @ObservedObject var engine: MatchEngine
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("مزامنة iCloud")
+                .font(.headline)
+                .foregroundStyle(.white)
+            Toggle(isOn: $engine.cloudSyncEnabled) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("مزامنة الاشتراكات والإعدادات")
+                        .foregroundStyle(.white)
+                    Text("الاشتراكات وافتراضيات الصورة/الصوت والقنوات المدمجة والمفضلة والمؤخراً والمحركات وإعدادات المزامنة والأصوات المحفوظة بروابطها بين آيفون وApple TV.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            Text(engine.cloudSyncStatus)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            if let last = engine.cloudLastSyncAt {
+                Text("آخر مزامنة: \(last.formatted(date: .abbreviated, time: .shortened))")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            Button {
+                Task { await engine.synchronizeCloudNow(reason: "يدوي") }
+            } label: {
+                Label(engine.isCloudSyncing ? "جارٍ المزامنة…" : "مزامنة الآن",
+                      systemImage: "arrow.triangle.2.circlepath.icloud")
+            }
+            .buttonStyle(.bordered)
+            .disabled(!engine.cloudSyncEnabled || engine.isCloudSyncing)
+            Text("كلمات مرور الاشتراكات وتوكن الصوتيات لا تُحفظ في بيانات iCloud هذه؛ مكانها iCloud Keychain فقط. المزامنة تحتاج قدرة iCloud في App ID وملف تهيئة التوقيع؛ إن غابت يعمل التطبيق محلياً وتعرض الحالة السبب دون توقف.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+        .cardStyle()
+    }
+}

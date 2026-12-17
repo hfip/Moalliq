@@ -11,7 +11,7 @@ struct TVSettingsView: View {
     var body: some View {
         TVPageView(
             title: "الإعدادات",
-            subtitle: "اشتراكاتك ومحركات التشغيل وصوتياتك المحفوظة، محلياً على هذا الجهاز.",
+            subtitle: "اشتراكاتك ومحركات التشغيل وصوتياتك المحفوظة، مع مزامنة iCloud اختيارية.",
             content: AnyView(content)
         )
     }
@@ -22,6 +22,7 @@ struct TVSettingsView: View {
             AnyView(TVSettingsSourcesCard(engine: engine))
             AnyView(TVSettingsEnginesCard(engine: engine))
             AnyView(TVSettingsTogglesCard(engine: engine))
+            AnyView(TVSettingsCloudSyncCard(engine: engine))
             AnyView(TVSettingsAudioLibrariesCard(engine: engine))
             AnyView(TVSettingsAudioTokenCard(engine: engine))
             AnyView(TVSettingsProblemLogCard())
@@ -710,5 +711,51 @@ struct TVSettingsAboutCard: View {
         let version = info?["CFBundleShortVersionString"] as? String ?? "—"
         let build = info?["CFBundleVersion"] as? String ?? "—"
         return "\(version) (\(build))"
+    }
+}
+
+// MARK: - مزامنة iCloud
+
+struct TVSettingsCloudSyncCard: View {
+    @ObservedObject var engine: MatchEngine
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 20) {
+            TVCardTitle(title: "مزامنة iCloud",
+                        systemImage: "arrow.triangle.2.circlepath.icloud")
+            Toggle(isOn: Binding(
+                get: { engine.cloudSyncEnabled },
+                set: { engine.cloudSyncEnabled = $0 }
+            )) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("مزامنة الاشتراكات والإعدادات")
+                        .font(.title3.bold())
+                        .foregroundStyle(.white)
+                    Text("الاشتراكات وافتراضيات الصورة/الصوت والقنوات المدمجة والمفضلة والمؤخراً والمحركات وإعدادات المزامنة والأصوات المحفوظة بروابطها بين Apple TV وآيفون.")
+                        .font(.headline)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .tint(MoalliqTheme.pink)
+            Text(engine.cloudSyncStatus)
+                .font(.headline)
+                .foregroundStyle(.secondary)
+            if let last = engine.cloudLastSyncAt {
+                Text("آخر مزامنة: \(last.formatted(date: .abbreviated, time: .shortened))")
+                    .font(.headline)
+                    .foregroundStyle(.secondary)
+            }
+            Button {
+                Task { await engine.synchronizeCloudNow(reason: "يدوي") }
+            } label: {
+                Label(engine.isCloudSyncing ? "جارٍ المزامنة…" : "مزامنة الآن",
+                      systemImage: "arrow.triangle.2.circlepath.icloud")
+            }
+            .disabled(!engine.cloudSyncEnabled || engine.isCloudSyncing)
+            Text("كلمات مرور الاشتراكات وتوكن الصوتيات عبر iCloud Keychain فقط، لا في بيانات المزامنة. تحتاج المزامنة قدرة iCloud في App ID وملف تهيئة التوقيع؛ إن غابت يعمل التطبيق محلياً وتعرض الحالة السبب.")
+                .font(.headline)
+                .foregroundStyle(.secondary)
+        }
+        .tvCardStyle()
     }
 }

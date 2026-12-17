@@ -30,8 +30,11 @@ struct TVContentView: View {
             .tag(TVTab.channels)
 
             AnyView(TVPlayerView(engine: engine))
-                .tabItem { Label("المشغّل", systemImage: "play.rectangle.fill") }
-                .badge(engine.isPlaying ? Text("مباشر") : nil)
+                .tabItem {
+                    // badge غير متاح على tvOS؛ مؤشر «مباشر» داخل عنوان التبويب.
+                    Label(engine.isPlaying ? "المشغّل • مباشر" : "المشغّل",
+                          systemImage: "play.rectangle.fill")
+                }
                 .tag(TVTab.player)
 
             AnyView(TVMergedView(engine: engine) {

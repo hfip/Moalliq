@@ -164,7 +164,11 @@ enum AudioTokenStore {
             kSecAttrService as String: service,
             kSecAttrAccount as String: account,
             kSecValueData as String: data,
-            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlock
+            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlock,
+            // iCloud Keychain فقط: لا يمر السر بـ KVS/CloudKit أبداً.
+            kSecAttrSynchronizable as String: UserDefaults.standard
+                .object(forKey: "moalliq.cloudSyncEnabled") == nil
+                || UserDefaults.standard.bool(forKey: "moalliq.cloudSyncEnabled")
         ]
         SecItemAdd(query as CFDictionary, nil)
     }
@@ -174,6 +178,7 @@ enum AudioTokenStore {
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
             kSecAttrAccount as String: account,
+            kSecAttrSynchronizable as String: kSecAttrSynchronizableAny,
             kSecReturnData as String: true,
             kSecMatchLimit as String: kSecMatchLimitOne
         ]
@@ -192,7 +197,8 @@ enum AudioTokenStore {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
-            kSecAttrAccount as String: account
+            kSecAttrAccount as String: account,
+            kSecAttrSynchronizable as String: kSecAttrSynchronizableAny
         ]
         SecItemDelete(query as CFDictionary)
     }
@@ -751,7 +757,7 @@ enum AudioLibraryImporter {
                                                parameter: tokenParameter)
         var request = URLRequest(url: fetchURL)
         request.timeoutInterval = 20
-        request.setValue("Moalliq/3.3.0", forHTTPHeaderField: "User-Agent")
+        request.setValue("Moalliq/3.3.1", forHTTPHeaderField: "User-Agent")
         request.setValue("application/vnd.apple.mpegurl, audio/*, text/plain, */*",
                          forHTTPHeaderField: "Accept")
 
@@ -1030,12 +1036,17 @@ extension MatchEngine {
         }
         for old in replaced {
             AudioLibraryStore.deleteFiles(for: old.id)
+            if old.id != library.id {
+                recordCloudTombstone("library:\(old.id.uuidString)")
+            }
         }
+        clearCloudTombstone("library:\(library.id.uuidString)")
         audioLibraries.removeAll {
             $0.name == library.name && $0.origin == library.origin
         }
         audioLibraries.insert(library, at: 0)
         AudioLibraryStore.save(audioLibraries)
+        cloudSyncLocalChanged()
         ProblemLog.shared.log(
             "استيراد صوتيات",
             "نجح استيراد مكتبة من نوع \(library.origin.title): \(library.voices.count) صوتاً، والمجموع المحفوظ \(savedAudioVoicesCount) صوتاً")
@@ -1071,13 +1082,16 @@ extension MatchEngine {
         setAudioTokenParameterNameValue(trimmed.isEmpty ? "token" : trimmed)
         userDefaults.set(audioTokenParameterName,
                          forKey: "moalliq.audioTokenParameterName")
+        cloudSyncLocalChanged()
     }
 
     /// حذف مكتبة صوتيات محفوظة وملفاتها المنسوخة من الجهاز.
     func deleteAudioLibrary(_ library: AudioFileLibrary) {
+        recordCloudTombstone("library:\(library.id.uuidString)")
         audioLibraries.removeAll { $0.id == library.id }
         AudioLibraryStore.deleteFiles(for: library.id)
         AudioLibraryStore.save(audioLibraries)
+        cloudSyncLocalChanged()
         if selectedAudioLibraryName == library.name, hasAudio {
             closeStream(kind: .audio)
             setSelectedAudioLibraryName(nil)
