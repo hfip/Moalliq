@@ -19,6 +19,18 @@ android {
         vectorDrawables { useSupportLibrary = true }
     }
 
+    // libVLC ships large native libraries for every ABI. Build one APK per
+    // ARM ABI instead of a universal APK so each published file stays light:
+    // arm64-v8a for modern phones/TVs and armeabi-v7a for older 32-bit TVs.
+    splits {
+        abi {
+            isEnable = true
+            reset()
+            include("arm64-v8a", "armeabi-v7a")
+            isUniversalApk = false
+        }
+    }
+
     buildTypes {
         debug {
             applicationIdSuffix = ".debug"

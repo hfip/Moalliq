@@ -40,13 +40,20 @@ cd android
 gradle :app:assembleDebug :app:assembleRelease
 ```
 
-- `app-debug.apk`: قابل للتثبيت مباشرة للتجربة على الموبايل والتلفزيون.
-- `app-release-unsigned.apk`: غير موقّع؛ وقّعه بمفتاحك قبل النشر.
-  لا مفاتيح توقيع حقيقية في المشروع.
+البناء مقسّم حسب المعمارية (ABI splits) بدل APK شامل ثقيل بسبب مكتبات
+VLC الأصلية، وكل ملف أقل من 100MB:
+
+- `app-arm64-v8a-debug.apk`: قابل للتثبيت مباشرة، لمعظم الموبايلات
+  وأجهزة Android TV الحديثة.
+- `app-armeabi-v7a-debug.apk`: قابل للتثبيت مباشرة، لأجهزة التلفزيون
+  الأقدم 32-bit.
+- `app-arm64-v8a-release-unsigned.apk` و
+  `app-armeabi-v7a-release-unsigned.apk`: غير موقّعة؛ وقّعها بمفتاحك
+  قبل النشر. لا مفاتيح توقيع حقيقية في المشروع.
 
 GitHub Actions: انسخ `workflow/build-android.yml` إلى
-`.github/workflows/build-android.yml` في جذر المستودع؛ يبني الملفين
-ويرفعهما كأثرين منفصلين.
+`.github/workflows/build-android.yml` في جذر المستودع؛ يبني الملفات
+الأربعة، يتحقق أن كل ملف أقل من 100MB، ويرفعها كآثار منفصلة.
 
 ## ملاحظات
 
@@ -102,13 +109,20 @@ cd android
 gradle :app:assembleDebug :app:assembleRelease
 ```
 
-- `app-debug.apk`: directly installable for phone/TV testing.
-- `app-release-unsigned.apk`: unsigned; sign with your own key before
-  publishing. No real signing keys are committed.
+Builds are split per ABI instead of one heavy universal APK (because of
+VLC's native libraries), and each file is under 100 MB:
+
+- `app-arm64-v8a-debug.apk`: directly installable, for most phones and
+  modern Android TV devices.
+- `app-armeabi-v7a-debug.apk`: directly installable, for older 32-bit TVs.
+- `app-arm64-v8a-release-unsigned.apk` and
+  `app-armeabi-v7a-release-unsigned.apk`: unsigned; sign with your own key
+  before publishing. No real signing keys are committed.
 
 GitHub Actions: copy `workflow/build-android.yml` to
-`.github/workflows/build-android.yml` at the repository root; it builds and
-uploads both APKs as separate artifacts.
+`.github/workflows/build-android.yml` at the repository root; it builds all
+four files, verifies each is under 100 MB, and uploads them as separate
+artifacts.
 
 ## Notes
 
