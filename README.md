@@ -96,6 +96,12 @@ bash scripts/build_ipa.sh
 
 ينتج ملفين غير موقّعين: `build/Moalliq.ipa` للآيفون و`build/MoalliqTV.ipa` لـApple TV، توقّع كلاً بشهادتك الخاصة المسجلة لجهازه ثم تثبّته. معرّف الحزمة `com.moalliq.app` للمنصتين. يتطلب iOS/tvOS 17.4 فأحدث. الاعتماد الخارجي الوحيد VLCKit عبر CocoaPods ‏(MobileVLCKit للآيفون وTVVLCKit للتلفزيون، 3.7.3). ملاحظة: رفع ملف Apple TV كأثر في GitHub Actions يحتاج تحديث `.github/workflows/build.yml` بالنص الكامل في `WORKFLOW-UPDATE.md` لأن موصل GitHub لا يكتب ملفات workflows.
 
+### الرخصة
+
+كود مشروع معلّق Moalliq مرخّص برخصة **GNU General Public License v3.0 ‏(GPL-3.0)**، ونصها الكامل في ملف [`LICENSE`](LICENSE). يعني ذلك أنك تستطيع استخدام الكود ودراسته وتعديله وتوزيعه، بشرط أن تبقى النسخ المعدّلة الموزَّعة برخصة GPL-3.0 نفسها مع إتاحة كودها المصدري، ودون أي ضمان.
+
+مكتبات VLC المستخدمة في التطبيق (MobileVLCKit وTVVLCKit على آبل، وlibVLC على أندرويد) من VideoLAN وتبقى برخصتها الأصلية **LGPL**، ولا يشملها ترخيص GPL-3.0 الخاص بكود هذا المشروع.
+
 ---
 
 ## English
@@ -173,3 +179,9 @@ bash scripts/build_ipa.sh
 ```
 
 This produces two unsigned IPAs: `build/Moalliq.ipa` for iPhone and `build/MoalliqTV.ipa` for Apple TV; sign each with your own certificate registered for that device and install it. The bundle ID is `com.moalliq.app` on both platforms. Requires iOS/tvOS 17.4 or later. The only external dependency is VLCKit via CocoaPods (MobileVLCKit on iPhone, TVVLCKit on TV, 3.7.3). Note: uploading the Apple TV file as a GitHub Actions artifact needs `.github/workflows/build.yml` updated with the complete text in `WORKFLOW-UPDATE.md`, since the GitHub connector cannot write workflow files.
+
+### License
+
+The Moalliq project code is licensed under the **GNU General Public License v3.0 (GPL-3.0)**; the full text is in the [`LICENSE`](LICENSE) file. You may use, study, modify, and distribute the code, provided that distributed modified versions remain under GPL-3.0 with their source code available, and without any warranty.
+
+The VLC libraries used by the app (MobileVLCKit and TVVLCKit on Apple platforms, libVLC on Android) are by VideoLAN and remain under their original **LGPL** license; they are not covered by this project's GPL-3.0 licensing.
