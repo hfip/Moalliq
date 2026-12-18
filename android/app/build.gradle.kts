@@ -6,7 +6,9 @@ plugins {
 
 android {
     namespace = "com.moalliq.app"
-    compileSdk = 35
+    // libvlc-all 3.7.8 AAR metadata requires compiling against API 36.
+    // targetSdk stays 35 below so runtime behavior does not change.
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "com.moalliq.app"

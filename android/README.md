@@ -32,7 +32,8 @@ iCloud غير متاح على أندرويد، فالمزامنة هنا بمل�
 
 ## البناء
 
-يتطلب JDK 17 وGradle 8.9 وAndroid SDK 35:
+يتطلب JDK 17 وGradle 8.11.1 وAndroid SDK 36 للتجميع
+(AGP 8.10.0 وKotlin 2.2.10؛ `targetSdk` يبقى 35):
 
 ```bash
 cd android
@@ -93,7 +94,8 @@ on the other device.
 
 ## Build
 
-Requires JDK 17, Gradle 8.9 and Android SDK 35:
+Requires JDK 17, Gradle 8.11.1 and Android SDK 36 to compile
+(AGP 8.10.0 and Kotlin 2.2.10; `targetSdk` remains 35):
 
 ```bash
 cd android
