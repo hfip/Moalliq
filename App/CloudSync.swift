@@ -287,8 +287,10 @@ extension MatchEngine {
         for remoteSetup in remote.setups {
             if deleted("setup:\(remoteSetup.id.uuidString)") { continue }
             var setup = remoteSetup
-            setup.videoRef?.sourceId = mapped(setup.videoRef?.sourceId)
-            setup.audioRef?.sourceId = mapped(setup.audioRef?.sourceId)
+            let mappedVideoSourceId = mapped(setup.videoRef?.sourceId)
+            setup.videoRef?.sourceId = mappedVideoSourceId
+            let mappedAudioSourceId = mapped(setup.audioRef?.sourceId)
+            setup.audioRef?.sourceId = mappedAudioSourceId
             if let index = mergedSetups.firstIndex(where: { $0.id == setup.id }) {
                 if remoteNewer { mergedSetups[index] = setup }
             } else if let index = mergedSetups.firstIndex(where: { $0.name == setup.name }) {
