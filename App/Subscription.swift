@@ -378,7 +378,7 @@ extension MatchEngine {
                           tooLargeMessage: String) async throws -> Data {
         var request = URLRequest(url: url)
         request.timeoutInterval = timeout
-        request.setValue("Moalliq/3.3.1", forHTTPHeaderField: "User-Agent")
+        request.setValue("Moalliq/3.3.2", forHTTPHeaderField: "User-Agent")
         let (data, response) = try await URLSession.shared.data(for: request)
         if let http = response as? HTTPURLResponse {
             if http.statusCode == 401 || http.statusCode == 403 {

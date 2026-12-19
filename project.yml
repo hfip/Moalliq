@@ -14,7 +14,7 @@ targets:
     entitlements:
       path: App/Moalliq.entitlements
     sources:
-      # Explicit source list for Moalliq 3.3.1 (matches only).
+      # Explicit source list for Moalliq 3.3.2 (matches only).
       - path: App/MoalliqApp.swift
       - path: App/ContentView.swift
       - path: App/Theme.swift
@@ -55,8 +55,8 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.moalliq.app
         PRODUCT_NAME: Moalliq
-        MARKETING_VERSION: "3.3.1"
-        CURRENT_PROJECT_VERSION: "22"
+        MARKETING_VERSION: "3.3.2"
+        CURRENT_PROJECT_VERSION: "23"
         SWIFT_VERSION: "5.10"
         TARGETED_DEVICE_FAMILY: "1"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
@@ -107,8 +107,8 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.moalliq.app
         PRODUCT_NAME: MoalliqTV
-        MARKETING_VERSION: "3.3.1"
-        CURRENT_PROJECT_VERSION: "22"
+        MARKETING_VERSION: "3.3.2"
+        CURRENT_PROJECT_VERSION: "23"
         SWIFT_VERSION: "5.10"
         TARGETED_DEVICE_FAMILY: "3"
         ASSETCATALOG_COMPILER_APPICON_NAME: "App Icon & Top Shelf Image"

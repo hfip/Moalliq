@@ -699,7 +699,7 @@ extension ContentView {
         switch (version, build) {
         case let (version?, build?): return "\(version) (\(build))"
         case let (version?, nil): return version
-        default: return "3.3.1"
+        default: return "3.3.2"
         }
     }
 }

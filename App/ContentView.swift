@@ -11,7 +11,7 @@ enum AppTab: Hashable {
     case settings
 }
 
-/// جذر واجهة «معلّق» 3.3.1: تطبيق IPTV مباريات بدوك سفلي من خمسة
+/// جذر واجهة «معلّق» 3.3.2: تطبيق IPTV مباريات بدوك سفلي من خمسة
 /// تبويبات، كل صفحة لغرضها، بدل الصفحة الواحدة المكدّسة سابقاً.
 /// كل الروابط والمصادر يدخلها المستخدم بنفسه؛ لا قنوات مدمجة.
 struct ContentView: View {
@@ -420,35 +420,49 @@ struct FullScreenPlayerContainerView: View {
     @Binding var isPresented: Bool
 
     var body: some View {
-        ZStack(alignment: .topLeading) {
-            Color.black.ignoresSafeArea()
-            surface
-            Button {
-                isPresented = false
-            } label: {
-                Label("إغلاق", systemImage: "xmark.circle.fill")
-                    .font(.headline)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
-                    .background(Color.black.opacity(0.55), in: Capsule())
-                    .foregroundStyle(.white)
+        GeometryReader { geometry in
+            ZStack(alignment: .topLeading) {
+                Color.black
+                surface
+                    .frame(width: geometry.size.width,
+                           height: geometry.size.height)
+                if !engine.videoHasPicture, !engine.videoIsAudioOnly {
+                    VStack(spacing: 10) {
+                        ProgressView()
+                        Text("جارٍ تجهيز الصورة…")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                    }
+                    .frame(width: geometry.size.width,
+                           height: geometry.size.height)
+                    .allowsHitTesting(false)
+                }
+                Button {
+                    isPresented = false
+                } label: {
+                    Label("إغلاق", systemImage: "xmark.circle.fill")
+                        .font(.headline)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 8)
+                        .background(Color.black.opacity(0.55), in: Capsule())
+                        .foregroundStyle(.white)
+                }
+                .padding(16)
             }
-            .padding(16)
+            .frame(width: geometry.size.width, height: geometry.size.height)
         }
+        .ignoresSafeArea()
+        .background(Color.black.ignoresSafeArea())
     }
 
     private var surface: AnyView {
         if engine.videoEngineKind == .vlc,
            let vlc = engine.vlcPlayer(for: .video, create: true) {
-            return AnyView(
-                VLCVideoSurfaceView(streamPlayer: vlc)
-                    .ignoresSafeArea()
-            )
+            return AnyView(VLCVideoSurfaceView(streamPlayer: vlc))
         }
-        return AnyView(
-            FullScreenPlayerView(player: engine.videoPlayer)
-                .ignoresSafeArea()
-        )
+        // نفس سطح البطاقة بطبقة AVPlayerLayer وحجم صريح من
+        // GeometryReader، بدل AVPlayerViewController داخل غطاء
+        // SwiftUI الذي قد يبقى بإطار صفري فيُسمع الصوت بلا صورة.
+        return AnyView(VideoSurfaceView(player: engine.videoPlayer))
     }
 }
-

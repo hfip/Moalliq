@@ -176,11 +176,28 @@ final class VLCStreamPlayer: NSObject {
         player.audio?.volume = Int32((value * 100).rounded())
     }
 
-    func attach(to view: UIView?) {
+    func attach(to view: UIView?, force: Bool = false) {
         pendingDrawable = view
         // لا نبني المشغّل لمجرد ظهور السطح؛ الربط الفعلي عند التحميل.
-        if let player, (player.drawable as? UIView) !== view {
+        if let player, force || (player.drawable as? UIView) !== view {
+            // إعادة تعيين صريحة عند دخول سطح جديد النافذة أو حصوله
+            // على حجم حقيقي: ربط drawable بإطار صفري قبل التخطيط
+            // يترك VLC بلا مخرج صورة (صوت بلا صورة) في ملء الشاشة.
+            if force, view != nil {
+                player.drawable = nil
+            }
             player.drawable = view
+        }
+    }
+
+    /// فصل السطح فقط إن كان هو الحالي، حتى لا يسرق سطح يُفكك
+    /// مخرج سطح ملء الشاشة أو البطاقة الذي حل محله.
+    func detach(from view: UIView) {
+        if pendingDrawable === view {
+            pendingDrawable = nil
+        }
+        if let player, (player.drawable as? UIView) === view {
+            player.drawable = nil
         }
     }
 
@@ -220,34 +237,74 @@ extension VLCStreamPlayer: VLCMediaPlayerDelegate {
     }
 }
 
-/// سطح فيديو VLC بملء الإطار، يعيد ربط drawable عند عودة العرض.
+/// سطح فيديو VLC بملء الإطار. الربط الحقيقي يحدث عند دخول
+/// العرض النافذة وعند أول تخطيط بحجم غير صفري، لا لحظة إنشائه
+/// بإطار صفري؛ هذا سبب اختفاء الصورة في ملء الشاشة مع بقاء الصوت.
 struct VLCVideoSurfaceView: UIViewRepresentable {
     let streamPlayer: VLCStreamPlayer
     var isActive: Bool = true
 
-    func sizeThatFits(_ proposal: ProposedViewSize, uiView: UIView,
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: VLCSurfaceView,
                       context: Context) -> CGSize {
         CGSize(width: proposal.width ?? 320, height: proposal.height ?? 180)
     }
 
-    func makeUIView(context: Context) -> UIView {
-        let view = UIView()
+    func makeUIView(context: Context) -> VLCSurfaceView {
+        let view = VLCSurfaceView()
         view.backgroundColor = .black
         view.clipsToBounds = true
         view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        view.onReadyToAttach = { [weak streamPlayer] surface in
+            streamPlayer?.attach(to: surface, force: true)
+        }
         if isActive { streamPlayer.attach(to: view) }
         return view
     }
 
-    func updateUIView(_ view: UIView, context: Context) {
+    func updateUIView(_ view: VLCSurfaceView, context: Context) {
+        view.onReadyToAttach = { [weak streamPlayer] surface in
+            streamPlayer?.attach(to: surface, force: true)
+        }
         if isActive {
             streamPlayer.attach(to: view)
+            if view.window != nil, view.bounds.width > 0, view.bounds.height > 0 {
+                view.setNeedsLayout()
+            }
+        } else {
+            streamPlayer.detach(from: view)
         }
     }
 
-    static func dismantleUIView(_ view: UIView, coordinator: ()) {
-        // لا نفصل هنا إن كانت الشاشة الكاملة تستخدم العرض نفسه؛
-        // الفصل الصريح عند إغلاق البث أو تبديل المحرك.
+    static func dismantleUIView(_ view: VLCSurfaceView, coordinator: ()) {
+        view.onReadyToAttach = nil
+    }
+}
+
+/// عرض سطح VLC يعلن جاهزيته للربط بعد دخول النافذة وبعد أول
+/// تخطيط بحجم حقيقي، فيعيد المشغّل ربط drawable عندها قسراً.
+final class VLCSurfaceView: UIView {
+    var onReadyToAttach: ((VLCSurfaceView) -> Void)?
+    private var didAttachWithSize = false
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if window != nil {
+            didAttachWithSize = false
+            setNeedsLayout()
+            if bounds.width > 0, bounds.height > 0 {
+                didAttachWithSize = true
+                onReadyToAttach?(self)
+            }
+        }
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        if window != nil, !didAttachWithSize,
+           bounds.width > 0, bounds.height > 0 {
+            didAttachWithSize = true
+            onReadyToAttach?(self)
+        }
     }
 }
 

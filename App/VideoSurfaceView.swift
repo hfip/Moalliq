@@ -167,39 +167,6 @@ final class PictureInPictureManager: NSObject, ObservableObject,
     }
 }
 
-/// شاشة كاملة على AVPlayer نفسه: لا إعادة تحميل ولا قطع للبث،
-/// مع زر إغلاق واضح ودعم PiP من عناصر تحكم النظام.
-struct FullScreenPlayerView: UIViewControllerRepresentable {
-    let player: AVPlayer
-
-    func makeUIViewController(context: Context) -> AVPlayerViewController {
-        let controller = AVPlayerViewController()
-        controller.player = player
-        controller.showsPlaybackControls = true
-#if os(iOS)
-        controller.allowsPictureInPicturePlayback = true
-        controller.canStartPictureInPictureAutomaticallyFromInline = true
-#endif
-        controller.videoGravity = .resizeAspect
-        controller.view.backgroundColor = .black
-        return controller
-    }
-
-    func updateUIViewController(_ controller: AVPlayerViewController, context: Context) {
-        if controller.player !== player {
-            controller.player = player
-        }
-    }
-
-    static func dismantleUIViewController(
-        _ controller: AVPlayerViewController, coordinator: ()
-    ) {
-        // فصل المشغّل عن طبقة الشاشة الكاملة حتى تعود الطبقة المدمجة
-        // لعرضه فوراً دون تنافس.
-        controller.player = nil
-    }
-}
-
 #if os(iOS)
 /// طلب اتجاه أفقي للشاشة الكاملة وعمودي عند العودة، عبر مشهد النافذة.
 @MainActor
